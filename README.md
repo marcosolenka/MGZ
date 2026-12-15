@@ -1,103 +1,151 @@
-## Problem Track
+# MGZ — Sistema de Autoatendimento (Totem, Caixa, KDS e Gestão)
 
-"Problem Track" is the ultimate solution for organizations seeking to enhance their problem resolution processes, drive operational efficiency, and deliver exceptional customer experiences.
+O **MGZ** é uma solução interativa voltada para a digitalização e agilidade no processo de atendimento e pedidos em sorveterias e açaiterias. Inspirado nos totens modernos de *fast-food*, integra autoatendimento no totem, controle de caixa, Tela da Cozinha (**KDS**), Painel de Senhas, Dashboards administrativos e Módulo Root.
 
-### Dependências
+Documentação completa do projeto disponível na [Wiki do MGZ](https://github.com/marcosolenka/MGZ/wiki).
 
-- Docker
-- Docker Compose
+---
 
-### To run
+## Arquitetura e Containeres
 
-#### Clone Repository
+| Container | Tecnologia | Função | Porta |
+| --- | --- | --- | --- |
+| `mgz_nginx` | Nginx 1.27 Alpine | Proxy reverso (`/` → Frontend, `/api` → PHP, `/assets` → estáticos) | `8000` (`NGINX_PORT`) |
+| `mgz_frontend` | React 18 + Vite (Node 20) | Interface do Totem, Caixa, Admin, Root, KDS e Painel | `5173` (`FRONTEND_PORT`) |
+| `mgz_php` | PHP 8.3-FPM (`ext-mongodb`, `ext-redis`) | API REST e regras de negócio | `9000` (interna) |
+| `mgz_mongodb` | MongoDB 7 | Banco de dados principal (*Source of Truth* — 13 coleções) | `27017` |
+| `mgz_redis` | Redis 7 Alpine | Cache em memória do catálogo (TTL 5 min / 300 s + invalidação imediata) | `6379` |
+| `mgz_elasticsearch` | Elasticsearch 8.15 | Motor de busca textual do catálogo (`mgz_catalog_items`) | `9200` |
 
-```
-$ git clone git@github.com:SI-DABE/problem-track.git
-$ cd problem-track
-```
+---
 
-#### Define the env variables
+## Pré-requisitos
 
-```
-$ cp .env.example .env
-```
+* [Docker](https://docs.docker.com/get-docker/)
+* [Docker Compose](https://docs.docker.com/compose/)
 
-#### Install the dependencies
+---
 
-```
-$ ./run composer install
-```
+## Como Rodar o Projeto
 
-#### Up the containers
+### 1. Clonar o repositório
 
-```
-$ docker compose up -d
-```
-
-ou
-
-```
-$ ./run up -d
+```bash
+git clone https://github.com/marcosolenka/MGZ.git
+cd MGZ
 ```
 
-#### Create database and tables
+### 2. Configurar as variáveis de ambiente
 
-```
-$ ./run db:reset
-```
-
-#### Populate database
-
-```
-$ ./run db:populate
+```bash
+cp .env.example .env
 ```
 
-### Fixed uploads folder permission
+> Por padrão, o Nginx é exposto na porta `8000` (`NGINX_PORT=8000`) para evitar conflito com serviços que já utilizem a porta `80` no host. Caso deseje alterar, ajuste `NGINX_PORT` no arquivo `.env`.
 
-```
-sudo chown www-data:www-data public/assets/uploads
-```
+### 3. Construir e subir os containeres
 
-#### Run the tests
-
-```
-$ docker compose run --rm php ./vendor/bin/phpunit tests --color
+```bash
+./run up -d --build
 ```
 
-ou
+ou diretamente via Docker Compose:
 
-```
-$ ./run test
-```
-
-#### Run the linters
-
-[PHPCS](https://github.com/PHPCSStandards/PHP_CodeSniffer/)
-
-```
-$ ./run phpcs
+```bash
+docker compose up -d --build
 ```
 
-[PHPStan](https://phpstan.org/)
+Verifique se todos os serviços estão ativos e saudáveis (`healthy`):
 
-```
-$ ./run phpstan
-```
-
-Access [localhost](http://localhost)
-
-### Teste de API
-
-#### Rota não autenticada
-
-```shell
-curl -H "Accept: application/json" localhost/problems
+```bash
+./run ps
 ```
 
-#### Rota autenticada
+### 4. Popular os bancos de dados (MongoDB, Redis e Elasticsearch)
 
-Neste caso precisa alterar o valor do PHPSESSID de acordo com a o id da sua sessão.
+```bash
+./run db:populate
+```
 
-```shell
-curl -H "Accept: application/json" -b "PHPSESSID=5f55f364a48d87fb7ef9f18425a8ae88" localhost/problems
+Esse comando executa `database/Populate/populate.php` e:
+* Popula as **13 coleções do MongoDB** com **65 dias (2+ meses)** de pedidos históricos, pagamentos, logs de auditoria, agentes de impressão, configurações e pedidos ativos do dia;
+* Aquece o cache do catálogo no **Redis** (`catalog:*` com TTL de 5 minutos);
+* Cria e indexa o catálogo no **Elasticsearch** (`mgz_catalog_items` com suporte a acentuação e *fuzzy search*).
+
+---
+
+## Acessando a Aplicação
+
+Com os containeres em execução, acesse pelo navegador:
+
+* **Totem de Autoatendimento (Cliente):** `http://localhost:8000/`
+* **Login / Área Restrita (Equipe):** `http://localhost:8000/login` (ou pelo botão `🔒 Equipe` no canto superior direito do totem)
+* **Módulo Caixa (Balcão):** `http://localhost:8000/caixa` *(requer login `caixa`, `admin` ou `root`)*
+* **Módulo Administrativo & Dashboards:** `http://localhost:8000/admin` *(requer login `admin` ou `root`)*
+* **Módulo Root (Diagnóstico e Parâmetros):** `http://localhost:8000/root` *(requer login `root`)*
+* **Tela da Cozinha (KDS):** `http://localhost:8000/kds`
+* **Painel de Senhas (TV Salão):** `http://localhost:8000/painel`
+
+---
+
+## Usuários de Teste
+
+Criados automaticamente pelo script `./run db:populate`:
+
+| Usuário | Senha | Perfil (`role`) | Permissões |
+| --- | --- | --- | --- |
+| `root` | `root123` | `root` | Acesso total (Root, Admin/Dashboards, Caixa, KDS e Painel) |
+| `admin` | `admin123` | `admin` | Dashboards, gestão de cardápio/disponibilidade e Caixa |
+| `emilly` | `admin123` | `admin` | Dashboards, gestão de cardápio/disponibilidade e Caixa |
+| `caixa1` | `caixa123` | `caixa` | Apenas atendimento de balcão (pagamentos em dinheiro e entregas) |
+| `caixa2` | `caixa123` | `caixa` | Apenas atendimento de balcão (pagamentos em dinheiro e entregas) |
+
+---
+
+## Comandos Úteis (`./run`)
+
+| Comando | Descrição |
+| --- | --- |
+| `./run up -d` | Sobe todos os containeres em segundo plano |
+| `./run down` | Para e remove os containeres (mantém os volumes de dados) |
+| `docker compose down -v` | Para os containeres e apaga todos os volumes de dados |
+| `./run ps` | Lista o status dos containeres |
+| `./run logs [serviço]` | Acompanha os logs (ex.: `./run logs php`, `./run logs web`) |
+| `./run db:populate` | Recria e popula MongoDB (2+ meses), Redis e Elasticsearch |
+| `./run db:console` | Abre o console interativo `mongosh` no banco `mgz_development` |
+| `./run redis:console` | Abre o `redis-cli` no container do Redis |
+| `./run nginx:check` | Valida a sintaxe da configuração do Nginx |
+| `./run nginx:reload` | Recarrega a configuração do Nginx sem derrubar o serviço |
+| `./run composer <args>` | Executa comandos do Composer dentro de container isolado |
+| `./run test` | Executa a suíte de testes PHPUnit |
+
+---
+
+## Testes Rápidos da API (via `curl`)
+
+### Rotas públicas (Totem, Busca, KDS e Painel)
+
+```bash
+# Catálogo (consulta Redis primeiro com fallback para MongoDB)
+curl http://localhost:8000/api/catalog
+
+# Busca textual no Elasticsearch (suporta busca sem acento e erros de digitação)
+curl "http://localhost:8000/api/search?q=acai"
+curl "http://localhost:8000/api/search?q=milkshke"
+
+# Fila da Cozinha (KDS) e Painel de Senhas
+curl http://localhost:8000/api/kds
+curl http://localhost:8000/api/panel
+```
+
+### Rotas protegidas por autenticação e perfil (`RF12` / `RNF04`)
+
+```bash
+# 1. Autenticar e salvar cookie de sessão
+curl -c cookies.txt -X POST -H "Content-Type: application/json" \
+  -d '{"user":"admin","password":"admin123"}' \
+  http://localhost:8000/api/auth/login
+
+# 2. Consultar Dashboard (requer admin ou root — retorna 401 sem login e 403 para caixa)
+curl -b cookies.txt http://localhost:8000/api/dashboard
 ```

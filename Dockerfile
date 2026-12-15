@@ -1,7 +1,14 @@
 FROM php:8.3.4-fpm
 
-RUN docker-php-ext-install pdo pdo_mysql
-RUN docker-php-ext-enable pdo_mysql
-
-RUN apt-get update -y && apt-get install -y libzip-dev zip
-RUN docker-php-ext-install zip
+RUN apt-get update -y && apt-get install -y \
+    libzip-dev \
+    libssl-dev \
+    pkg-config \
+    zip \
+    unzip \
+    curl \
+    && docker-php-ext-install zip pdo \
+    && pecl install mongodb redis \
+    && docker-php-ext-enable mongodb redis \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*

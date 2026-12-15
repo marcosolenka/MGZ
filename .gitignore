@@ -6,5 +6,8 @@
 
 # Ignore log files and temp files
 *.log
-*.temp  
+*.temp
+.env
+frontend/node_modules/
+frontend/dist/
 

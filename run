@@ -3,7 +3,11 @@
 set -o errexit
 set -o pipefail
 
-source .env
+if [ -f .env ]; then
+    set -a
+    source .env
+    set +a
+fi
 
 function ps {
     docker compose ps
@@ -17,6 +21,10 @@ function down {
     docker compose down "${@}"
 }
 
+function logs {
+    docker compose logs -f "${@}"
+}
+
 function composer {
     docker run --rm --interactive \
         -e COMPOSER_CACHE_DIR="/app/.cache/composer" \
@@ -28,10 +36,6 @@ function nginx:check {
     docker compose exec web nginx -t
 }
 
-function nginx:status {
-    docker compose exec web service nginx status
-}
-
 function nginx:reload {
     docker compose exec web nginx -s reload
 }
@@ -40,54 +44,21 @@ function php:console {
     docker compose exec php php -a
 }
 
-function test {
-    TEST_PATH="${@:-tests}"
-    docker compose run --rm php_test ./vendor/bin/phpunit \
-      --color=always \
-      --testdox \
-      ${TEST_PATH}
-}
-
-function codecept {
-    docker compose run --rm php_test ./vendor/bin/codecept ${@}
-}
-
-function test:browser {
-    TEST_PATH="${@:-tests/Acceptance}"
-    docker compose run --rm php_test ./vendor/bin/codecept run acceptance ${TEST_PATH}
-}
-
-function phpcs {
-    TEST_PATH="${@:-.}"
-    docker compose run --rm php ./vendor/bin/phpcs ${TEST_PATH}
-}
-
-function phpcbf {
-    TEST_PATH="${@:-.}"
-    docker compose run --rm php ./vendor/bin/phpcbf ${TEST_PATH}
-}
-
-function phpstan {
-    TEST_PATH="${@:-}"
-    docker compose run --rm php ./vendor/bin/codecept build
-    docker compose run --rm php ./vendor/bin/phpstan analyse --memory-limit 1G ${TEST_PATH}
-}
-
-function git:clean:branchs {
-    git branch | grep -v '\*\|master\|main\|develop\|production' | xargs -n 1 git branch -D
-}
-
 function db:console {
-    docker compose exec db sh -c "MYSQL_PWD=${DB_PASSWORD} mysql -u ${DB_USERNAME} ${DB_DATABASE} --default-character-set utf8mb4"
+    docker compose exec mongodb mongosh "mongodb://${MONGO_USERNAME}:${MONGO_PASSWORD}@localhost:27017/${MONGO_DATABASE}?authSource=admin"
 }
 
-function db:reset {
-    docker compose cp database/schema.sql db:/tmp/
-    docker compose exec db sh -c "MYSQL_PWD=${DB_PASSWORD} mysql -u ${DB_USERNAME} ${DB_DATABASE} --default-character-set utf8mb4 < /tmp/schema.sql"
+function redis:console {
+    docker compose exec redis redis-cli
 }
 
 function db:populate {
     docker compose exec php php database/Populate/populate.php
+}
+
+function test {
+    TEST_PATH="${@:-tests}"
+    docker compose exec php ./vendor/bin/phpunit --color=always --testdox ${TEST_PATH}
 }
 
 TIMEFORMAT=$'\nTask completed in %3lR'
