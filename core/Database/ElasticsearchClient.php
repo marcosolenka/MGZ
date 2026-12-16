@@ -173,6 +173,27 @@ class ElasticsearchClient
     }
 
     /**
+     * @param array<string, mixed> $doc
+     */
+    public static function indexCatalogDocument(array $doc): bool
+    {
+        $index = self::indexName();
+        $id = (string) ($doc['productId'] ?? '');
+        if ($id === '') {
+            return false;
+        }
+        $res = self::request('PUT', '/' . $index . '/_doc/' . rawurlencode($id) . '?refresh=true', $doc);
+        return $res['status'] >= 200 && $res['status'] < 300;
+    }
+
+    public static function deleteCatalogDocument(string $productId): bool
+    {
+        $index = self::indexName();
+        $res = self::request('DELETE', '/' . $index . '/_doc/' . rawurlencode($productId) . '?refresh=true');
+        return ($res['status'] >= 200 && $res['status'] < 300) || $res['status'] === 404;
+    }
+
+    /**
      * @return array{ok: bool, items: array<int, array<string, mixed>>, total: int}
      */
     public static function searchCatalog(string $queryText): array

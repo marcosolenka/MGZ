@@ -348,6 +348,7 @@ $settings = [
         'inactivityTimeoutSeconds' => 60,
         'inactivityCountdownSeconds' => 15,
         'panelReadyDisplayMinutes' => 5,
+        'maxProductImageSizeKb' => 2048,
         'cpfEnabled' => true,
         'kitchenOutputMode' => 'Híbrido',
         'paymentGateway' => [
@@ -654,8 +655,79 @@ $auditLogs[] = [
     'actorRole' => null,
     'targetEntity' => 'PrintAgents',
     'targetId' => 'agent-cozinha-01',
-    'details' => ['queueName' => 'ELGIN_I9_COZINHA', 'fallback' => 'KDS ativo em modo Híbrido'],
+    'details' => [
+        'queueName' => 'ELGIN_I9_COZINHA',
+        'message' => 'Sensor de bobina reportou falta de papel durante impressão de comanda',
+        'fallback' => 'KDS ativo em modo Híbrido',
+    ],
     'createdAt' => bsonDate($now->modify('-2 days')),
+];
+$auditLogs[] = [
+    '_id' => new ObjectId(),
+    'category' => 'integration_print',
+    'level' => 'ERROR',
+    'action' => 'PRINT_AGENT_HEARTBEAT_TIMEOUT',
+    'actorUserId' => null,
+    'actorRole' => null,
+    'targetEntity' => 'PrintAgents',
+    'targetId' => 'agent-balcao-01',
+    'details' => [
+        'queueName' => 'EPSON_TM_T20X_CLIENTE',
+        'errorCode' => 'AGENT_OFFLINE_60S',
+        'message' => 'Agente local ficou sem responder heartbeat por 65 segundos e reconectou em seguida',
+    ],
+    'createdAt' => bsonDate($now->modify('-5 days')),
+];
+$auditLogs[] = [
+    '_id' => new ObjectId(),
+    'category' => 'integration_tef_pix',
+    'level' => 'ERROR',
+    'action' => 'TEF_GATEWAY_TIMEOUT',
+    'actorUserId' => null,
+    'actorRole' => null,
+    'targetEntity' => 'Payments',
+    'targetId' => 'totem-01',
+    'details' => [
+        'provider' => 'TEF-Sandbox',
+        'method' => 'Cartão de Crédito',
+        'errorCode' => 'HTTP_504_TIMEOUT',
+        'latencyMs' => 15020,
+        'message' => 'Tempo limite excedido ao aguardar resposta da maquininha TEF',
+    ],
+    'createdAt' => bsonDate($now->modify('-1 day')),
+];
+$auditLogs[] = [
+    '_id' => new ObjectId(),
+    'category' => 'integration_tef_pix',
+    'level' => 'WARN',
+    'action' => 'PIX_QRCODE_EXPIRED',
+    'actorUserId' => null,
+    'actorRole' => null,
+    'targetEntity' => 'Payments',
+    'targetId' => 'totem-01',
+    'details' => [
+        'provider' => 'PIX-Sandbox',
+        'method' => 'PIX',
+        'errorCode' => 'PIX_TIMEOUT_90S',
+        'message' => 'QR Code PIX expirou sem confirmação de pagamento do cliente',
+    ],
+    'createdAt' => bsonDate($now->modify('-3 hours')),
+];
+$auditLogs[] = [
+    '_id' => new ObjectId(),
+    'category' => 'integration_tef_pix',
+    'level' => 'ERROR',
+    'action' => 'PIX_API_CONNECTION_REFUSED',
+    'actorUserId' => null,
+    'actorRole' => null,
+    'targetEntity' => 'Payments',
+    'targetId' => 'totem-01',
+    'details' => [
+        'provider' => 'PIX-Sandbox',
+        'errorCode' => 'CURL_7_CONN_REFUSED',
+        'message' => 'Falha temporária de conexão TLS com endpoint PIX; nova tentativa bem-sucedida em 8s',
+    ],
+    'createdAt' => bsonDate($now->modify('-6 days')),
 ];
 $auditLogs[] = [
     '_id' => new ObjectId(),

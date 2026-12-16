@@ -7,13 +7,15 @@ use Core\Router\Route;
 // Web root (fallback)
 Route::get('/', [HomeController::class, 'index'])->name('root');
 
-// Health mínimo
+// Health mínimo e identidade visual pública
 Route::get('/api/health', [ApiController::class, 'health'])->name('api.health');
+Route::get('/api/branding', [ApiController::class, 'branding'])->name('api.branding');
 
 // Autenticação (RF12 / RNF04)
 Route::post('/api/auth/login', [ApiController::class, 'login'])->name('api.auth.login');
 Route::post('/api/auth/logout', [ApiController::class, 'logout'])->name('api.auth.logout');
 Route::get('/api/auth/me', [ApiController::class, 'me'])->name('api.auth.me');
+Route::put('/api/auth/profile', [ApiController::class, 'updateOwnProfile'])->name('api.auth.profile');
 
 // Módulo Cliente — Totem & Busca (RF01-RF11, RF40)
 Route::get('/api/catalog', [ApiController::class, 'catalog'])->name('api.catalog');
@@ -25,6 +27,7 @@ Route::get('/api/cashier/orders', [ApiController::class, 'cashierOrders'])->name
 Route::post('/api/cashier/orders/{id}/confirm', [ApiController::class, 'cashierConfirmCash'])->name('api.cashier.confirm');
 Route::post('/api/cashier/orders/{id}/cancel', [ApiController::class, 'cashierCancelCash'])->name('api.cashier.cancel');
 Route::post('/api/cashier/orders/{id}/advance', [ApiController::class, 'cashierAdvanceOrder'])->name('api.cashier.advance');
+Route::post('/api/cashier/orders/{id}/reprint', [ApiController::class, 'cashierReprintOrder'])->name('api.cashier.reprint');
 
 // Módulo KDS — Tela da Cozinha (RF37-RF39)
 Route::get('/api/kds', [ApiController::class, 'kds'])->name('api.kds');
@@ -34,11 +37,36 @@ Route::post('/api/kds/{id}/reopen', [ApiController::class, 'kdsReopen'])->name('
 // Módulo Painel de Senhas (RF28, RF29)
 Route::get('/api/panel', [ApiController::class, 'panel'])->name('api.panel');
 
-// Módulo Administrativo — Protegido: admin, root (RF15, RF20)
+// Módulo Administrativo — Protegido: admin, root (RF13-RF17, RF20, RF21)
 Route::get('/api/dashboard', [ApiController::class, 'dashboard'])->name('api.dashboard');
+Route::get('/api/dashboard/export', [ApiController::class, 'dashboardExport'])->name('api.dashboard.export');
 Route::get('/api/admin/products', [ApiController::class, 'adminProducts'])->name('api.admin.products');
+Route::post('/api/admin/products/upload-image', [ApiController::class, 'adminUploadProductImage'])->name('api.admin.products.upload');
+Route::post('/api/admin/products', [ApiController::class, 'adminCreateProduct'])->name('api.admin.products.create');
+Route::put('/api/admin/products/{id}', [ApiController::class, 'adminUpdateProduct'])->name('api.admin.products.update');
 Route::post('/api/admin/products/{id}/availability', [ApiController::class, 'adminToggleAvailability'])->name('api.admin.availability');
+Route::post('/api/admin/products/{id}/active', [ApiController::class, 'adminToggleActive'])->name('api.admin.active');
+Route::delete('/api/admin/products/{id}', [ApiController::class, 'adminDeleteProduct'])->name('api.admin.products.delete');
+Route::get('/api/admin/categories', [ApiController::class, 'adminCategories'])->name('api.admin.categories');
+Route::post('/api/admin/categories', [ApiController::class, 'adminCreateCategory'])->name('api.admin.categories.create');
+Route::put('/api/admin/categories/{id}', [ApiController::class, 'adminUpdateCategory'])->name('api.admin.categories.update');
+Route::post('/api/admin/categories/{id}/active', [ApiController::class, 'adminToggleCategoryActive'])->name('api.admin.categories.active');
+Route::delete('/api/admin/categories/{id}', [ApiController::class, 'adminDeleteCategory'])->name('api.admin.categories.delete');
+Route::get('/api/admin/users', [ApiController::class, 'adminUsers'])->name('api.admin.users');
+Route::post('/api/admin/users', [ApiController::class, 'adminCreateUser'])->name('api.admin.users.create');
+Route::put('/api/admin/users/{id}', [ApiController::class, 'adminUpdateUser'])->name('api.admin.users.update');
+Route::post('/api/admin/users/{id}/active', [ApiController::class, 'adminToggleUserActive'])->name('api.admin.users.active');
 
 // Módulo Root — Protegido: root (RF30-RF35)
 Route::get('/api/root/diagnostics', [ApiController::class, 'rootDiagnostics'])->name('api.root.diagnostics');
+Route::get('/api/root/logs', [ApiController::class, 'rootLogs'])->name('api.root.logs');
 Route::post('/api/root/settings', [ApiController::class, 'rootUpdateSettings'])->name('api.root.settings');
+Route::post('/api/root/upload-logo', [ApiController::class, 'rootUploadLogo'])->name('api.root.upload-logo');
+Route::post('/api/root/print-agents', [ApiController::class, 'rootCreatePrintAgent'])->name('api.root.print-agents.create');
+Route::put('/api/root/print-agents/{id}', [ApiController::class, 'rootUpdatePrintAgent'])->name('api.root.print-agents.update');
+Route::post('/api/root/print-agents/{id}/rotate-key', [ApiController::class, 'rootRotatePrintAgentKey'])->name('api.root.print-agents.rotate');
+Route::post('/api/root/print-routing', [ApiController::class, 'rootUpdatePrintRouting'])->name('api.root.print-routing');
+Route::post('/api/root/print-test', [ApiController::class, 'rootTestPrint'])->name('api.root.print-test');
+
+// Agentes Locais de Impressão — Heartbeat autenticado por agentId + API Key (RF32 / RNF04)
+Route::post('/api/print-agents/heartbeat', [ApiController::class, 'printAgentHeartbeat'])->name('api.print-agents.heartbeat');

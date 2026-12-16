@@ -79,7 +79,7 @@ Esse comando executa `database/Populate/populate.php` e:
 Com os containeres em execução, acesse pelo navegador:
 
 * **Totem de Autoatendimento (Cliente):** `http://localhost:8000/`
-* **Login / Área Restrita (Equipe):** `http://localhost:8000/login` (ou pelo botão `🔒 Equipe` no canto superior direito do totem)
+* **Login / Área Restrita (Equipe):** `http://localhost:8000/login` *(acesso direto por URL, sem botão visível no totem)*
 * **Módulo Caixa (Balcão):** `http://localhost:8000/caixa` *(requer login `caixa`, `admin` ou `root`)*
 * **Módulo Administrativo & Dashboards:** `http://localhost:8000/admin` *(requer login `admin` ou `root`)*
 * **Módulo Root (Diagnóstico e Parâmetros):** `http://localhost:8000/root` *(requer login `root`)*

@@ -1,11 +1,25 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import TotemView from './components/TotemView.jsx';
-import { LoginView, AdminView, CashierView, RootView, KdsView, PanelView } from './components/StaffViews.jsx';
+import {
+  LoginView,
+  AdminDashboardView,
+  AdminProductsView,
+  AdminCategoriesView,
+  AdminUsersView,
+  CashierView,
+  RootView,
+  KdsView,
+  PanelView,
+} from './components/StaffViews.jsx';
 
 export default function App() {
   const [path, setPath] = useState(window.location.pathname || '/');
   const [user, setUser] = useState(null);
   const [authChecked, setAuthChecked] = useState(false);
+  const [branding, setBranding] = useState({
+    establishmentName: 'MGZ Sorveteria & Açaí',
+    logoUrl: '/assets/images/logo-mgz.svg',
+  });
 
   const navigate = useCallback((to) => {
     window.history.pushState({}, '', to);
@@ -19,6 +33,18 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    fetch('/api/branding')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.establishmentName || data?.logoUrl) {
+          setBranding((prev) => ({
+            establishmentName: data.establishmentName || prev.establishmentName,
+            logoUrl: data.logoUrl || prev.logoUrl,
+          }));
+        }
+      })
+      .catch(() => {});
+
     fetch('/api/auth/me')
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
@@ -42,24 +68,96 @@ export default function App() {
   }
 
   if (path === '/login') {
-    return <LoginView user={user} onLoginSuccess={setUser} onNavigate={navigate} />;
+    return <LoginView user={user} branding={branding} onLoginSuccess={setUser} onNavigate={navigate} />;
   }
 
-  if (path === '/admin' || path === '/caixa' || path === '/root') {
+  const protectedPaths = [
+    '/admin',
+    '/admin/produtos',
+    '/admin/produtos/inativos',
+    '/admin/categorias',
+    '/admin/categorias/inativas',
+    '/admin/usuarios',
+    '/admin/usuarios/inativos',
+    '/caixa',
+    '/root',
+  ];
+  if (protectedPaths.includes(path)) {
     if (!authChecked) {
       return <div className="auth-page">Verificando sessão...</div>;
     }
     if (!user) {
-      return <LoginView user={null} onLoginSuccess={setUser} onNavigate={navigate} />;
+      return <LoginView user={null} branding={branding} onLoginSuccess={setUser} onNavigate={navigate} />;
     }
     if (path === '/admin') {
-      return <AdminView user={user} onNavigate={navigate} onLogout={handleLogout} />;
+      return (
+        <AdminDashboardView
+          user={user}
+          branding={branding}
+          onUserUpdated={setUser}
+          onNavigate={navigate}
+          onLogout={handleLogout}
+        />
+      );
+    }
+    if (path === '/admin/produtos' || path === '/admin/produtos/inativos') {
+      return (
+        <AdminProductsView
+          user={user}
+          branding={branding}
+          initialView={path === '/admin/produtos/inativos' ? 'inactive' : 'active'}
+          onUserUpdated={setUser}
+          onNavigate={navigate}
+          onLogout={handleLogout}
+        />
+      );
+    }
+    if (path === '/admin/categorias' || path === '/admin/categorias/inativas') {
+      return (
+        <AdminCategoriesView
+          user={user}
+          branding={branding}
+          initialView={path === '/admin/categorias/inativas' ? 'inactive' : 'active'}
+          onUserUpdated={setUser}
+          onNavigate={navigate}
+          onLogout={handleLogout}
+        />
+      );
+    }
+    if (path === '/admin/usuarios' || path === '/admin/usuarios/inativos') {
+      return (
+        <AdminUsersView
+          user={user}
+          branding={branding}
+          initialView={path === '/admin/usuarios/inativos' ? 'inactive' : 'active'}
+          onUserUpdated={setUser}
+          onNavigate={navigate}
+          onLogout={handleLogout}
+        />
+      );
     }
     if (path === '/caixa') {
-      return <CashierView user={user} onNavigate={navigate} onLogout={handleLogout} />;
+      return (
+        <CashierView
+          user={user}
+          branding={branding}
+          onUserUpdated={setUser}
+          onNavigate={navigate}
+          onLogout={handleLogout}
+        />
+      );
     }
-    return <RootView user={user} onNavigate={navigate} onLogout={handleLogout} />;
+    return (
+      <RootView
+        user={user}
+        branding={branding}
+        onBrandingUpdated={setBranding}
+        onUserUpdated={setUser}
+        onNavigate={navigate}
+        onLogout={handleLogout}
+      />
+    );
   }
 
-  return <TotemView onNavigate={navigate} />;
+  return <TotemView />;
 }

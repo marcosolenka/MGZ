@@ -31,7 +31,7 @@ const validateCpf = (digits) => {
   return true;
 };
 
-export default function TotemView({ onNavigate }) {
+export default function TotemView() {
   const [screen, setScreen] = useState('welcome'); // welcome | menu | cart | cpf | payment | success
   const [store, setStore] = useState({
     establishmentName: 'MGZ Sorveteria & Açaí',
@@ -295,14 +295,6 @@ export default function TotemView({ onNavigate }) {
   if (screen === 'welcome') {
     return (
       <div className="kiosk-welcome">
-        <button
-          className="staff-corner-btn"
-          title="Área Restrita (Equipe)"
-          onClick={() => onNavigate('/login')}
-        >
-          🔒 Equipe
-        </button>
-
         <div className="welcome-content">
           <img src={store.logoUrl} alt={store.establishmentName} className="welcome-logo" />
           <h1>{store.establishmentName}</h1>
@@ -370,13 +362,6 @@ export default function TotemView({ onNavigate }) {
               Cancelar Pedido
             </button>
           )}
-          <button
-            className="staff-mini-btn"
-            title="Área Restrita"
-            onClick={() => onNavigate('/login')}
-          >
-            🔒
-          </button>
         </div>
       </header>
 
@@ -623,8 +608,16 @@ export default function TotemView({ onNavigate }) {
             {submitting ? (
               <div className="processing-box">
                 <div className="spinner" />
-                <h3>Processando {paymentMethod}...</h3>
-                <p>Aguarde a confirmação do seu pedido.</p>
+                <h3>
+                  {paymentMethod === 'Dinheiro'
+                    ? 'Registrando pedido com pagamento pendente...'
+                    : `Processando ${paymentMethod}...`}
+                </h3>
+                <p>
+                  {paymentMethod === 'Dinheiro'
+                    ? 'Gerando sua senha para apresentação no balcão.'
+                    : 'Aguarde a confirmação do seu pedido.'}
+                </p>
               </div>
             ) : (
               <div className="payment-grid">
@@ -632,7 +625,12 @@ export default function TotemView({ onNavigate }) {
                   { id: 'PIX', icon: '📱', title: 'PIX', desc: 'QR Code instantâneo no totem' },
                   { id: 'Cartão de Crédito', icon: '💳', title: 'Cartão de Crédito', desc: 'Aproxime ou insira na maquininha' },
                   { id: 'Cartão de Débito', icon: '💳', title: 'Cartão de Débito', desc: 'Aproxime ou insira na maquininha' },
-                  { id: 'Dinheiro', icon: '💵', title: 'Dinheiro (Caixa)', desc: 'Gera senha para pagamento no balcão' },
+                  {
+                    id: 'Dinheiro',
+                    icon: '💵',
+                    title: 'Dinheiro (Pagar no Balcão)',
+                    desc: 'Registra pagamento pendente e gera senha para confirmar no caixa',
+                  },
                 ]
                   .filter((m) => store.enabledMethods?.includes(m.id))
                   .map((m) => (
@@ -656,36 +654,80 @@ export default function TotemView({ onNavigate }) {
         </section>
       )}
 
-      {/* ==================== TELA DE CONFIRMAÇÃO / SENHA (RF09 / RF10) ==================== */}
-      {screen === 'success' && confirmedOrder && (
-        <section className="kiosk-step-page">
-          <div className="step-card narrow success-card">
-            <div className="success-check">✓</div>
-            <h2>Pedido Confirmado!</h2>
-            <p className="ticket-label">SUA SENHA DE ATENDIMENTO</p>
-            <div className="ticket-number">#{String(confirmedOrder.requestNumber).padStart(3, '0')}</div>
-            <p className="success-instruction">{confirmedOrder.instructions}</p>
+      {/* ==================== TELA DE CONFIRMAÇÃO / SENHA (RF08 / RF09 / RF10) ==================== */}
+      {screen === 'success' && confirmedOrder && (() => {
+        const isCashPending =
+          confirmedOrder.paymentMethod === 'Dinheiro' || confirmedOrder.status === 'Pendente';
+        const formattedTicket = `#${String(confirmedOrder.requestNumber).padStart(3, '0')}`;
 
-            <div className="receipt-meta">
-              <div>
-                <span>Pagamento:</span> <strong>{confirmedOrder.paymentMethod}</strong>
+        return (
+          <section className="kiosk-step-page">
+            <div className={`step-card narrow success-card ${isCashPending ? 'cash-pending-card' : ''}`}>
+              <div className={isCashPending ? 'pending-badge-icon' : 'success-check'}>
+                {isCashPending ? '💵' : '✓'}
               </div>
-              <div>
-                <span>Total:</span> <strong>{formatBRL(confirmedOrder.total)}</strong>
-              </div>
-              {confirmedOrder.maskedCpf && (
-                <div>
-                  <span>CPF na Nota:</span> <strong>{confirmedOrder.maskedCpf}</strong>
-                </div>
+
+              <h2>{isCashPending ? 'Pagamento Pendente no Balcão' : 'Pedido Confirmado!'}</h2>
+
+              {isCashPending && (
+                <div className="pending-status-pill">AGUARDANDO CONFIRMAÇÃO NO CAIXA</div>
               )}
-            </div>
 
-            <button className="btn-primary large" onClick={resetSession}>
-              Fazer Novo Pedido
-            </button>
-          </div>
-        </section>
-      )}
+              <p className="ticket-label">
+                {isCashPending ? 'APRESENTE ESTA SENHA NO BALCÃO' : 'SUA SENHA DE ATENDIMENTO'}
+              </p>
+              <div className={`ticket-number ${isCashPending ? 'pending' : ''}`}>{formattedTicket}</div>
+
+              <div className={isCashPending ? 'cash-instruction-box' : 'success-instruction'}>
+                {isCashPending ? (
+                  <>
+                    <strong>Dirija-se ao balcão/caixa com a senha {formattedTicket}</strong>
+                    <p>
+                      Informe esta senha ao operador de caixa para efetuar o pagamento em dinheiro.
+                      O seu pedido só será liberado para preparo na cozinha e exibido no painel de
+                      retirada após a confirmação do pagamento.
+                    </p>
+                  </>
+                ) : (
+                  confirmedOrder.instructions
+                )}
+              </div>
+
+              <div className="receipt-meta">
+                <div>
+                  <span>Status do Pagamento:</span>{' '}
+                  <strong>{isCashPending ? 'Pendente (Dinheiro no Balcão)' : 'Efetuado'}</strong>
+                </div>
+                <div>
+                  <span>{isCashPending ? 'Valor a Pagar no Caixa:' : 'Total Pago:'}</span>{' '}
+                  <strong>{formatBRL(confirmedOrder.total)}</strong>
+                </div>
+                {confirmedOrder.maskedCpf && (
+                  <div>
+                    <span>CPF na Nota:</span> <strong>{confirmedOrder.maskedCpf}</strong>
+                  </div>
+                )}
+                {confirmedOrder.items?.length > 0 && (
+                  <div className="receipt-items-summary">
+                    <span>Itens do Pedido:</span>
+                    <ul>
+                      {confirmedOrder.items.map((it, idx) => (
+                        <li key={idx}>
+                          {it.quantity}x {it.name} {it.size ? `(${it.size})` : ''} — {formatBRL(it.subtotal)}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+
+              <button className="btn-primary large" onClick={resetSession}>
+                {isCashPending ? 'Entendi — Novo Atendimento' : 'Fazer Novo Pedido'}
+              </button>
+            </div>
+          </section>
+        );
+      })()}
 
       {/* ==================== BARRA FLUTUANTE DO CARRINHO (RF04) ==================== */}
       {screen === 'menu' && cartCount > 0 && (
