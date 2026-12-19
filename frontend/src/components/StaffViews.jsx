@@ -4953,7 +4953,13 @@ export function KdsView({ branding, onNavigate }) {
     activeQueue: [],
     recentHistory: [],
   });
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const knownQueueIdsRef = useRef(null);
+
+  useEffect(() => {
+    const id = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
 
   useEffect(() => {
     const handleUnlock = () => {
@@ -5059,42 +5065,82 @@ export function KdsView({ branding, onNavigate }) {
     );
   }
 
+  const getElapsedInfo = (iso) => {
+    if (!iso) {
+      return { seconds: 0, formatted: '00:00', level: 'normal', label: 'No prazo' };
+    }
+    const start = new Date(iso).getTime();
+    const diffSec = Number.isFinite(start) ? Math.max(0, Math.floor((nowMs - start) / 1000)) : 0;
+    const hrs = Math.floor(diffSec / 3600);
+    const mins = Math.floor((diffSec % 3600) / 60);
+    const secs = diffSec % 60;
+    const formatted =
+      hrs > 0
+        ? `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
+        : `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+
+    if (diffSec >= 600) {
+      return { seconds: diffSec, formatted, level: 'urgent', label: 'Atrasado' };
+    }
+    if (diffSec >= 300) {
+      return { seconds: diffSec, formatted, level: 'warn', label: 'Atenção' };
+    }
+    return { seconds: diffSec, formatted, level: 'normal', label: 'No prazo' };
+  };
+
   return (
     <div className="kds-fullscreen">
       <header className="kds-topbar">
         <div>
           <h1>Cozinha — Fila de Preparo</h1>
-          <span>Pedidos em preparo por ordem de chegada</span>
+          <span>
+            Pedidos em preparo por ordem de chegada •{' '}
+            <b>{kds.activeQueue.length}</b> na fila
+          </span>
+        </div>
+        <div className="kds-legend" aria-label="Legenda de tempo de espera">
+          <span className="kds-legend-pill normal">&lt; 5 min</span>
+          <span className="kds-legend-pill warn">5–10 min</span>
+          <span className="kds-legend-pill urgent">10+ min</span>
         </div>
       </header>
 
       <div className="kds-grid">
-        {kds.activeQueue.map((order) => (
-          <article key={order._id} className="kds-ticket">
-            <div className="kds-ticket-head">
-              <strong>SENHA #{String(order.requestNumber).padStart(3, '0')}</strong>
-              <span>{formatTime(order.preparingAt)}</span>
-            </div>
-            <ul>
-              {order.items.map((item, i) => (
-                <li key={i}>
-                  <div className="kds-item-title">
-                    {item.quantity}x {item.name} {item.size ? `(${item.size})` : ''}
-                  </div>
-                  {item.flavors?.length > 0 && (
-                    <div className="kds-item-sub">Sabores: {item.flavors.map((f) => f.name).join(', ')}</div>
-                  )}
-                  {item.extras?.length > 0 && (
-                    <div className="kds-item-sub">Adicionais: {item.extras.map((e) => e.name).join(', ')}</div>
-                  )}
-                </li>
-              ))}
-            </ul>
-            <button className="kds-ready-btn" onClick={() => markReady(order._id)}>
-              ✓ MARCAR COMO PRONTO
-            </button>
-          </article>
-        ))}
+        {kds.activeQueue.map((order) => {
+          const elapsed = getElapsedInfo(order.preparingAt || order.createdAt);
+          return (
+            <article key={order._id} className={`kds-ticket kds-ticket-${elapsed.level}`}>
+              <div className="kds-ticket-head">
+                <div className="kds-ticket-id">
+                  <strong>SENHA #{String(order.requestNumber).padStart(3, '0')}</strong>
+                  <span className="kds-entry-time">Entrada: {formatTime(order.preparingAt || order.createdAt)}</span>
+                </div>
+                <div className={`kds-elapsed-badge ${elapsed.level}`}>
+                  <span className="kds-elapsed-clock">⏱ {elapsed.formatted}</span>
+                  <span className="kds-elapsed-status">{elapsed.label}</span>
+                </div>
+              </div>
+              <ul>
+                {order.items.map((item, i) => (
+                  <li key={i}>
+                    <div className="kds-item-title">
+                      {item.quantity}x {item.name} {item.size ? `(${item.size})` : ''}
+                    </div>
+                    {item.flavors?.length > 0 && (
+                      <div className="kds-item-sub">Sabores: {item.flavors.map((f) => f.name).join(', ')}</div>
+                    )}
+                    {item.extras?.length > 0 && (
+                      <div className="kds-item-sub">Adicionais: {item.extras.map((e) => e.name).join(', ')}</div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+              <button className="kds-ready-btn" onClick={() => markReady(order._id)}>
+                ✓ MARCAR COMO PRONTO
+              </button>
+            </article>
+          );
+        })}
         {kds.activeQueue.length === 0 && <div className="kds-empty">Nenhum pedido aguardando preparo.</div>}
       </div>
 
