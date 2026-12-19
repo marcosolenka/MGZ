@@ -4871,9 +4871,19 @@ export function KdsView({ branding, onNavigate }) {
     activeQueue: [],
     recentHistory: [],
   });
-  const [soundEnabled, setSoundEnabled] = useState(true);
-  const [audioBlocked, setAudioBlocked] = useState(false);
   const knownQueueIdsRef = useRef(null);
+
+  useEffect(() => {
+    const handleUnlock = () => {
+      unlockAudio();
+    };
+    window.addEventListener('pointerdown', handleUnlock, { once: true });
+    window.addEventListener('keydown', handleUnlock, { once: true });
+    return () => {
+      window.removeEventListener('pointerdown', handleUnlock);
+      window.removeEventListener('keydown', handleUnlock);
+    };
+  }, []);
 
   const loadKds = useCallback(async () => {
     const res = await fetch('/api/kds');
@@ -4906,14 +4916,13 @@ export function KdsView({ branding, onNavigate }) {
             break;
           }
         }
-        if (hasNewOrder && soundEnabled && data.kdsAlertSoundEnabled !== false) {
-          const playRes = await playAlertSound(data.alertSoundUrl || '');
-          setAudioBlocked(Boolean(playRes.blocked));
+        if (hasNewOrder && data.kdsAlertSoundEnabled !== false) {
+          await playAlertSound(data.alertSoundUrl || '');
         }
       }
       knownQueueIdsRef.current = currentIds;
     }
-  }, [soundEnabled]);
+  }, []);
 
   useEffect(() => {
     loadKds();
@@ -4924,18 +4933,6 @@ export function KdsView({ branding, onNavigate }) {
     const id = setInterval(loadKds, 5000);
     return () => clearInterval(id);
   }, [terminalAuth, loadKds]);
-
-  const handleToggleKdsSound = async () => {
-    const next = !soundEnabled;
-    setSoundEnabled(next);
-    if (next) {
-      await unlockAudio();
-      const res = await playAlertSound(kds.alertSoundUrl || '');
-      setAudioBlocked(Boolean(res.blocked));
-    } else {
-      setAudioBlocked(false);
-    }
-  };
 
   const markReady = async (id) => {
     const res = await fetch(`/api/kds/${id}/ready`, { method: 'POST' });
@@ -4970,6 +4967,7 @@ export function KdsView({ branding, onNavigate }) {
         branding={branding}
         initialError={terminalAuthError}
         onActivated={() => {
+          unlockAudio();
           setTerminalAuthError('');
           setTerminalAuth('checking');
           loadKds();
@@ -4985,20 +4983,6 @@ export function KdsView({ branding, onNavigate }) {
         <div>
           <h1>Cozinha — Fila de Preparo</h1>
           <span>Pedidos em preparo por ordem de chegada</span>
-        </div>
-        <div className="topbar-actions">
-          {kds.kdsAlertSoundEnabled !== false && (
-            <button
-              type="button"
-              className={`btn-ghost-dark ${audioBlocked ? 'sound-warn' : ''}`}
-              onClick={handleToggleKdsSound}
-            >
-              {audioBlocked ? '🔇 Clique para ativar som' : soundEnabled ? '🔊 Som Ativo' : '🔇 Som Mudo'}
-            </button>
-          )}
-          <button className="btn-ghost-dark" onClick={() => onNavigate('/')}>
-            ← Totem
-          </button>
         </div>
       </header>
 
@@ -5056,37 +5040,38 @@ export function PanelView({ branding, onNavigate }) {
   const [terminalAuth, setTerminalAuth] = useState('checking'); // checking | authorized | unauthorized
   const [terminalAuthError, setTerminalAuthError] = useState('');
   const [panel, setPanel] = useState(null);
-  const [soundEnabled, setSoundEnabled] = useState(true);
-  const [audioBlocked, setAudioBlocked] = useState(false);
   const [isBlinking, setIsBlinking] = useState(false);
   const lastCallSigRef = useRef(null);
   const blinkTokenRef = useRef(0);
 
-  const triggerPanelAlert = useCallback(
-    async (soundUrl, allowSound) => {
-      blinkTokenRef.current += 1;
-      const token = blinkTokenRef.current;
-      setIsBlinking(true);
+  useEffect(() => {
+    const handleUnlock = () => {
+      unlockAudio();
+    };
+    window.addEventListener('pointerdown', handleUnlock, { once: true });
+    window.addEventListener('keydown', handleUnlock, { once: true });
+    return () => {
+      window.removeEventListener('pointerdown', handleUnlock);
+      window.removeEventListener('keydown', handleUnlock);
+    };
+  }, []);
 
-      const finishBlink = () => {
-        if (blinkTokenRef.current === token) {
-          setIsBlinking(false);
-        }
-      };
+  const triggerPanelAlert = useCallback(async (soundUrl) => {
+    blinkTokenRef.current += 1;
+    const token = blinkTokenRef.current;
+    setIsBlinking(true);
 
-      if (!allowSound) {
-        setTimeout(finishBlink, 2600);
-        return;
+    const finishBlink = () => {
+      if (blinkTokenRef.current === token) {
+        setIsBlinking(false);
       }
+    };
 
-      const playRes = await playAlertSound(soundUrl || '', {
-        minDurationMs: 2200,
-        onEnd: finishBlink,
-      });
-      setAudioBlocked(Boolean(playRes.blocked));
-    },
-    []
-  );
+    await playAlertSound(soundUrl || '', {
+      minDurationMs: 2200,
+      onEnd: finishBlink,
+    });
+  }, []);
 
   const loadPanel = useCallback(async () => {
     const res = await fetch('/api/panel');
@@ -5108,11 +5093,11 @@ export function PanelView({ branding, onNavigate }) {
       const lc = data.lastCalled;
       const callSig = lc ? `${lc._id}:${lc.lastCalledAt || lc.readyAt || ''}` : '';
       if (lastCallSigRef.current !== null && callSig !== '' && callSig !== lastCallSigRef.current) {
-        triggerPanelAlert(data.alertSoundUrl || '', soundEnabled);
+        triggerPanelAlert(data.alertSoundUrl || '');
       }
       lastCallSigRef.current = callSig;
     }
-  }, [soundEnabled, triggerPanelAlert]);
+  }, [triggerPanelAlert]);
 
   useEffect(() => {
     loadPanel();
@@ -5123,17 +5108,6 @@ export function PanelView({ branding, onNavigate }) {
     const id = setInterval(loadPanel, 5000);
     return () => clearInterval(id);
   }, [terminalAuth, loadPanel]);
-
-  const handleTogglePanelSound = async () => {
-    const next = !soundEnabled;
-    setSoundEnabled(next);
-    if (next) {
-      await unlockAudio();
-      triggerPanelAlert(panel?.alertSoundUrl || '', true);
-    } else {
-      setAudioBlocked(false);
-    }
-  };
 
   if (terminalAuth === 'checking') {
     return <div className="auth-page">Verificando autorização do Painel de Senhas...</div>;
@@ -5146,6 +5120,7 @@ export function PanelView({ branding, onNavigate }) {
         branding={branding}
         initialError={terminalAuthError}
         onActivated={() => {
+          unlockAudio();
           setTerminalAuthError('');
           setTerminalAuth('checking');
           loadPanel();
@@ -5161,18 +5136,6 @@ export function PanelView({ branding, onNavigate }) {
         <div className="panel-brand">
           <img src={panel?.logoUrl || '/assets/images/logo-mgz.svg'} alt="MGZ" />
           <h1>{panel?.establishmentName || 'MGZ'}</h1>
-        </div>
-        <div className="topbar-actions">
-          <button
-            type="button"
-            className={`btn-ghost-dark ${audioBlocked ? 'sound-warn' : ''}`}
-            onClick={handleTogglePanelSound}
-          >
-            {audioBlocked ? '🔇 Clique para ativar som' : soundEnabled ? '🔊 Som Ativo' : '🔇 Som Mudo'}
-          </button>
-          <button className="btn-ghost-dark" onClick={() => onNavigate('/')}>
-            ← Totem
-          </button>
         </div>
       </header>
 
