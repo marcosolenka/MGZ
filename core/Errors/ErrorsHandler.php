@@ -40,6 +40,15 @@ class ErrorsHandler
             $status = $e instanceof HTTPException ? $e->getStatusCode() : 500;
             http_response_code($status);
 
+            error_log(sprintf(
+                '[MGZ EXCEPTION %d] %s: %s in %s:%d',
+                $status,
+                get_class($e),
+                $e->getMessage(),
+                $e->getFile(),
+                $e->getLine()
+            ));
+
             if (self::isApiRequest()) {
                 header('Content-Type: application/json; charset=utf-8');
                 $payload = ['error' => self::isProduction() ? 'Erro interno no servidor.' : $e->getMessage()];
@@ -86,6 +95,14 @@ class ErrorsHandler
             }
 
             http_response_code(500);
+
+            error_log(sprintf(
+                '[MGZ PHP ERROR %d] %s in %s:%d',
+                $errorNumber,
+                $errorStr,
+                $file,
+                $line
+            ));
 
             if (self::isApiRequest()) {
                 header('Content-Type: application/json; charset=utf-8');

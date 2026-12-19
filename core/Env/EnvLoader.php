@@ -9,7 +9,7 @@ class EnvLoader
     public static function init(): void
     {
         $envPath = Constants::rootPath()->join('.env');
-        if (!is_file($envPath)) {
+        if (!is_file($envPath) || !is_readable($envPath)) {
             return;
         }
 
