@@ -17,7 +17,7 @@ export default function App() {
   const [user, setUser] = useState(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [branding, setBranding] = useState({
-    establishmentName: 'MGZ Sorveteria & Açaí',
+    establishmentName: 'MGZ',
     logoUrl: '/assets/images/logo-mgz.svg',
   });
 

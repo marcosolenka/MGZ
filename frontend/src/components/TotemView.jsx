@@ -3,15 +3,6 @@ import React, { useEffect, useState, useCallback, useRef } from 'react';
 const formatBRL = (v) =>
   new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(Number(v || 0));
 
-const categoryIcon = (name) => {
-  const n = (name || '').toLowerCase();
-  if (n.includes('sorvete')) return '🍦';
-  if (n.includes('milk')) return '🥤';
-  if (n.includes('aça') || n.includes('aca')) return '🥣';
-  if (n.includes('bebida')) return '🧃';
-  return '✨';
-};
-
 const formatCpfMask = (digits) => {
   const d = digits.slice(0, 11);
   if (d.length <= 3) return d;
@@ -34,7 +25,7 @@ const validateCpf = (digits) => {
 export default function TotemView() {
   const [screen, setScreen] = useState('welcome'); // welcome | menu | cart | cpf | payment | success
   const [store, setStore] = useState({
-    establishmentName: 'MGZ Sorveteria & Açaí',
+    establishmentName: 'MGZ',
     logoUrl: '/assets/images/logo-mgz.svg',
     cpfEnabled: true,
     inactivityTimeoutSeconds: 60,
@@ -293,21 +284,23 @@ export default function TotemView() {
 
   // ==================== TELA INICIAL DO TOTEM ====================
   if (screen === 'welcome') {
+    const showcaseProducts = products.filter((p) => p.active && p.available && p.images?.[0]).slice(0, 4);
     return (
       <div className="kiosk-welcome">
         <div className="welcome-content">
           <img src={store.logoUrl} alt={store.establishmentName} className="welcome-logo" />
           <h1>{store.establishmentName}</h1>
           <p className="welcome-tagline">
-            Monte seu sorvete, milkshake ou açaí do seu jeito em poucos toques!
+            Monte seu pedido do seu jeito em poucos toques!
           </p>
 
-          <div className="welcome-showcase">
-            <img src="/assets/images/products/casquinha-artesanal.svg" alt="Sorvetes" />
-            <img src="/assets/images/products/milkshake-morango-cremoso.svg" alt="Milkshakes" />
-            <img src="/assets/images/products/tigela-acai-energia.svg" alt="Açaí" />
-            <img src="/assets/images/products/sundae-classico.svg" alt="Sundae" />
-          </div>
+          {showcaseProducts.length > 0 && (
+            <div className="welcome-showcase">
+              {showcaseProducts.map((p) => (
+                <img key={p._id} src={p.images[0]} alt={p.name} />
+              ))}
+            </div>
+          )}
 
           <button
             className="welcome-cta"
@@ -378,7 +371,14 @@ export default function TotemView() {
                 loadCatalog('');
               }}
             >
-              <span className="cat-emoji">🍨</span>
+              <span className="cat-all-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="3" y="3" width="7" height="7" rx="1.5" />
+                  <rect x="14" y="3" width="7" height="7" rx="1.5" />
+                  <rect x="3" y="14" width="7" height="7" rx="1.5" />
+                  <rect x="14" y="14" width="7" height="7" rx="1.5" />
+                </svg>
+              </span>
               <span>Todos</span>
             </button>
 
@@ -392,7 +392,13 @@ export default function TotemView() {
                   loadCatalog(cat._id);
                 }}
               >
-                <span className="cat-emoji">{categoryIcon(cat.name)}</span>
+                {cat.imageUrl ? (
+                  <img src={cat.imageUrl} alt={cat.name} className="cat-icon-img" />
+                ) : (
+                  <span className="cat-icon-fallback" aria-hidden="true">
+                    {(cat.name || '?').trim().charAt(0).toUpperCase()}
+                  </span>
+                )}
                 <span>{cat.name}</span>
               </button>
             ))}

@@ -48,6 +48,7 @@ Route::post('/api/admin/products/{id}/availability', [ApiController::class, 'adm
 Route::post('/api/admin/products/{id}/active', [ApiController::class, 'adminToggleActive'])->name('api.admin.active');
 Route::delete('/api/admin/products/{id}', [ApiController::class, 'adminDeleteProduct'])->name('api.admin.products.delete');
 Route::get('/api/admin/categories', [ApiController::class, 'adminCategories'])->name('api.admin.categories');
+Route::post('/api/admin/categories/upload-image', [ApiController::class, 'adminUploadCategoryImage'])->name('api.admin.categories.upload');
 Route::post('/api/admin/categories', [ApiController::class, 'adminCreateCategory'])->name('api.admin.categories.create');
 Route::put('/api/admin/categories/{id}', [ApiController::class, 'adminUpdateCategory'])->name('api.admin.categories.update');
 Route::post('/api/admin/categories/{id}/active', [ApiController::class, 'adminToggleCategoryActive'])->name('api.admin.categories.active');

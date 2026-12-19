@@ -143,7 +143,7 @@ class ApiController
         if ($store === null) {
             $settings = MongoConnection::findOne('SystemSettings');
             $store = [
-                'establishmentName' => (string) ($settings['establishmentName'] ?? 'MGZ Sorveteria & Açaí'),
+                'establishmentName' => (string) ($settings['establishmentName'] ?? 'MGZ'),
                 'logoUrl' => (string) ($settings['logoUrl'] ?? '/assets/images/logo-mgz.svg'),
                 'cpfEnabled' => (bool) ($settings['cpfEnabled'] ?? true),
                 'inactivityTimeoutSeconds' => (int) ($settings['inactivityTimeoutSeconds'] ?? 60),
@@ -154,7 +154,7 @@ class ApiController
         }
 
         $this->json([
-            'establishmentName' => (string) ($store['establishmentName'] ?? 'MGZ Sorveteria & Açaí'),
+            'establishmentName' => (string) ($store['establishmentName'] ?? 'MGZ'),
             'logoUrl' => (string) ($store['logoUrl'] ?? '/assets/images/logo-mgz.svg'),
         ]);
     }
@@ -324,7 +324,7 @@ class ApiController
         if ($store === null) {
             $settings = MongoConnection::findOne('SystemSettings');
             $store = [
-                'establishmentName' => $settings['establishmentName'] ?? 'MGZ Sorveteria & Açaí',
+                'establishmentName' => $settings['establishmentName'] ?? 'MGZ',
                 'logoUrl' => $settings['logoUrl'] ?? '/assets/images/logo-mgz.svg',
                 'cpfEnabled' => (bool) ($settings['cpfEnabled'] ?? true),
                 'inactivityTimeoutSeconds' => (int) ($settings['inactivityTimeoutSeconds'] ?? 60),
@@ -919,11 +919,10 @@ class ApiController
         }
 
         $settings = MongoConnection::findOne('SystemSettings');
-        $storeName = (string) ($settings['establishmentName'] ?? 'MGZ Sorveteria & Açaí');
+        $storeName = (string) ($settings['establishmentName'] ?? 'MGZ');
         $routing = $settings['printRouting'] ?? [];
         $targetRoute = $routing['cashierReprint']
-            ?? ($type === 'kitchen' ? ($routing['kitchenTicket'] ?? null) : ($routing['customerCoupon'] ?? null))
-            ?? ['agentId' => 'agent-balcao-01', 'queueName' => 'EPSON_TM_T20X_CAIXA'];
+            ?? ($type === 'kitchen' ? ($routing['kitchenTicket'] ?? null) : ($routing['customerCoupon'] ?? null));
 
         $formattedItems = [];
         foreach (($order['items'] ?? []) as $it) {
@@ -970,30 +969,38 @@ class ApiController
             ];
         }
 
-        $jobId = new ObjectId();
-        MongoConnection::insertMany('PrintJobs', [[
-            '_id' => $jobId,
-            'orderId' => $oid,
-            'purpose' => 'cashier_reprint',
-            'agentId' => (string) $targetRoute['agentId'],
-            'queueName' => (string) $targetRoute['queueName'],
-            'payload' => $receipt,
-            'status' => 'PENDING',
-            'failureReason' => null,
-            'attempts' => 0,
-            'createdAt' => $now,
-            'processedAt' => null,
-        ]]);
+        $jobIdStr = null;
+        if (
+            is_array($targetRoute)
+            && !empty($targetRoute['agentId'])
+            && !empty($targetRoute['queueName'])
+        ) {
+            $jobId = new ObjectId();
+            $jobIdStr = (string) $jobId;
+            MongoConnection::insertMany('PrintJobs', [[
+                '_id' => $jobId,
+                'orderId' => $oid,
+                'purpose' => 'cashier_reprint',
+                'agentId' => (string) $targetRoute['agentId'],
+                'queueName' => (string) $targetRoute['queueName'],
+                'payload' => $receipt,
+                'status' => 'PENDING',
+                'failureReason' => null,
+                'attempts' => 0,
+                'createdAt' => $now,
+                'processedAt' => null,
+            ]]);
+        }
 
         $this->logAudit('audit', 'INFO', 'ORDER_REPRINTED', $actor, 'Orders', $id, [
             'reprintType' => $type,
             'requestNumber' => (int) $order['requestNumber'],
-            'printJobId' => (string) $jobId,
+            'printJobId' => $jobIdStr,
         ]);
 
         $this->json([
             'ok' => true,
-            'printJobId' => (string) $jobId,
+            'printJobId' => $jobIdStr,
             'type' => $type,
             'receipt' => $receipt,
         ], 201);
@@ -1117,7 +1124,7 @@ class ApiController
         );
 
         $this->json([
-            'establishmentName' => $settings['establishmentName'] ?? 'MGZ Sorveteria & Açaí',
+            'establishmentName' => $settings['establishmentName'] ?? 'MGZ',
             'logoUrl' => $settings['logoUrl'] ?? '/assets/images/logo-mgz.svg',
             'lastCalled' => $ready[0] ?? null,
             'ready' => $ready,
@@ -1527,7 +1534,7 @@ class ApiController
 
         $data = $this->computeDashboardData($request, true);
         $settings = MongoConnection::findOne('SystemSettings');
-        $storeName = (string) ($settings['establishmentName'] ?? 'MGZ Sorveteria & Açaí');
+        $storeName = (string) ($settings['establishmentName'] ?? 'MGZ');
         $dateStamp = date('Ymd_His');
 
         $useDaily = count($data['dailyRevenue']) > 0 && count($data['dailyRevenue']) <= 31 && $data['hasDateFilter'];
@@ -1815,13 +1822,7 @@ class ApiController
         $flavors = MongoConnection::find('Flavors', ['active' => true], ['sort' => ['name' => 1]]);
         $extras = MongoConnection::find('Extras', ['active' => true], ['sort' => ['name' => 1]]);
 
-        $imgFiles = glob(__DIR__ . '/../../public/assets/images/products/*.svg') ?: [];
-        sort($imgFiles);
-        $availableImages = array_map(
-            static fn (string $path): string => '/assets/images/products/' . basename($path),
-            $imgFiles
-        );
-
+        $availableImages = [];
         $maxKb = $this->getMaxProductImageSizeKb();
 
         $this->json([
@@ -1941,7 +1942,7 @@ class ApiController
         $description = trim((string) ($body['description'] ?? ''));
         $categoryIdStr = trim((string) ($body['categoryId'] ?? ''));
         $price = (float) ($body['price'] ?? 0);
-        $image = trim((string) ($body['image'] ?? '/assets/images/products/casquinha-artesanal.svg'));
+        $image = trim((string) ($body['image'] ?? ''));
         $available = array_key_exists('available', $body) ? (bool) $body['available'] : true;
         $active = array_key_exists('active', $body) ? (bool) $body['active'] : true;
 
@@ -2007,7 +2008,7 @@ class ApiController
             }
         }
 
-        $images = [$image !== '' ? $image : '/assets/images/products/casquinha-artesanal.svg'];
+        $images = $image !== '' ? [$image] : [];
         $mongoDoc = [
             'categoryId' => new ObjectId($categoryIdStr),
             'name' => $name,
@@ -2251,10 +2252,123 @@ class ApiController
 
         foreach ($categories as &$cat) {
             $cat['productCount'] = $countsByCat[$cat['_id']] ?? 0;
+            $cat['imageUrl'] = (string) ($cat['imageUrl'] ?? '');
         }
         unset($cat);
 
-        $this->json(['categories' => $categories]);
+        $maxKb = $this->getMaxProductImageSizeKb();
+
+        $this->json([
+            'categories' => $categories,
+            'maxImageSizeKb' => $maxKb,
+            'maxImageSizeLabel' => $this->formatSizeKb($maxKb),
+        ]);
+    }
+
+    /**
+     * RF19: Upload de imagem/ícone de categoria respeitando limite configurado pelo Root.
+     */
+    public function adminUploadCategoryImage(Request $request): void
+    {
+        $actor = $this->requireRoles(['admin', 'root']);
+        if ($actor === null) {
+            return;
+        }
+
+        $maxKb = $this->getMaxProductImageSizeKb();
+        $maxBytes = $maxKb * 1024;
+        $maxLabel = $this->formatSizeKb($maxKb);
+
+        if (!isset($_FILES['image']) || !is_array($_FILES['image'])) {
+            $this->json(['error' => 'Nenhum arquivo de imagem enviado.'], 400);
+            return;
+        }
+
+        $file = $_FILES['image'];
+        $errCode = (int) ($file['error'] ?? UPLOAD_ERR_NO_FILE);
+        if ($errCode === UPLOAD_ERR_INI_SIZE || $errCode === UPLOAD_ERR_FORM_SIZE) {
+            $this->json(['error' => "A imagem excede o tamanho máximo permitido de {$maxLabel}."], 422);
+            return;
+        }
+        if ($errCode !== UPLOAD_ERR_OK) {
+            $this->json(['error' => 'Falha ao receber o arquivo de imagem.'], 400);
+            return;
+        }
+
+        $size = (int) ($file['size'] ?? 0);
+        if ($size <= 0) {
+            $this->json(['error' => 'O arquivo enviado está vazio.'], 422);
+            return;
+        }
+        if ($size > $maxBytes) {
+            $this->json(['error' => "A imagem excede o tamanho máximo permitido de {$maxLabel}."], 422);
+            return;
+        }
+
+        $tmpPath = (string) ($file['tmp_name'] ?? '');
+        if ($tmpPath === '' || !is_uploaded_file($tmpPath)) {
+            $this->json(['error' => 'Arquivo de upload inválido.'], 400);
+            return;
+        }
+
+        $finfo = finfo_open(FILEINFO_MIME_TYPE);
+        $mime = $finfo !== false ? (string) finfo_file($finfo, $tmpPath) : '';
+        if ($finfo !== false) {
+            finfo_close($finfo);
+        }
+
+        $mimeToExt = [
+            'image/jpeg' => 'jpg',
+            'image/png' => 'png',
+            'image/webp' => 'webp',
+            'image/gif' => 'gif',
+            'image/svg+xml' => 'svg',
+        ];
+        if (!isset($mimeToExt[$mime])) {
+            $this->json(['error' => 'Formato não suportado. Envie uma imagem JPG, PNG, WEBP, GIF ou SVG.'], 422);
+            return;
+        }
+
+        $uploadDir = __DIR__ . '/../../public/assets/uploads/categories';
+        if (!is_dir($uploadDir) && !@mkdir($uploadDir, 0775, true)) {
+            $this->json(['error' => 'Não foi possível criar o diretório de uploads de categorias.'], 500);
+            return;
+        }
+
+        $filename = 'cat_' . date('Ymd_His') . '_' . bin2hex(random_bytes(5)) . '.' . $mimeToExt[$mime];
+        $destPath = $uploadDir . '/' . $filename;
+
+        if (!move_uploaded_file($tmpPath, $destPath)) {
+            $this->json(['error' => 'Não foi possível salvar a imagem da categoria no servidor.'], 500);
+            return;
+        }
+
+        $imageUrl = '/assets/uploads/categories/' . $filename;
+        $this->logAudit('audit', 'INFO', 'CATEGORY_IMAGE_UPLOADED', $actor, 'Categories', null, [
+            'imageUrl' => $imageUrl,
+            'sizeBytes' => $size,
+            'mime' => $mime,
+        ]);
+
+        $this->json([
+            'ok' => true,
+            'imageUrl' => $imageUrl,
+            'sizeBytes' => $size,
+            'maxImageSizeKb' => $maxKb,
+            'maxImageSizeLabel' => $maxLabel,
+        ], 201);
+    }
+
+    private function sanitizeAssetUrl(string $url): string
+    {
+        $trimmed = trim($url);
+        if ($trimmed === '') {
+            return '';
+        }
+        if (str_starts_with($trimmed, '/assets/') && !str_contains($trimmed, '..')) {
+            return $trimmed;
+        }
+        return '';
     }
 
     public function adminCreateCategory(Request $request): void
@@ -2286,12 +2400,14 @@ class ApiController
         }
 
         $active = array_key_exists('active', $body) ? (bool) $body['active'] : true;
+        $imageUrl = $this->sanitizeAssetUrl((string) ($body['imageUrl'] ?? ''));
         $catId = new ObjectId();
         $now = new UTCDateTime();
 
         MongoConnection::insertMany('Categories', [[
             '_id' => $catId,
             'name' => $name,
+            'imageUrl' => $imageUrl,
             'position' => $position,
             'active' => $active,
             'createdAt' => $now,
@@ -2299,7 +2415,11 @@ class ApiController
         ]]);
 
         RedisConnection::deleteByPrefix('catalog:');
-        $this->logAudit('audit', 'INFO', 'CATEGORY_CREATED', $actor, 'Categories', (string) $catId, ['name' => $name, 'position' => $position]);
+        $this->logAudit('audit', 'INFO', 'CATEGORY_CREATED', $actor, 'Categories', (string) $catId, [
+            'name' => $name,
+            'position' => $position,
+            'hasImage' => $imageUrl !== '',
+        ]);
 
         $created = MongoConnection::findOne('Categories', ['_id' => $catId]);
         $this->json(['ok' => true, 'category' => $created], 201);
@@ -2343,12 +2463,23 @@ class ApiController
 
         $position = max(1, (int) ($body['position'] ?? ($existing['position'] ?? 1)));
         $active = array_key_exists('active', $body) ? (bool) $body['active'] : (bool) ($existing['active'] ?? true);
+        $imageUrl = array_key_exists('imageUrl', $body)
+            ? $this->sanitizeAssetUrl((string) ($body['imageUrl'] ?? ''))
+            : (string) ($existing['imageUrl'] ?? '');
         $now = new UTCDateTime();
 
         MongoConnection::updateOne(
             'Categories',
             ['_id' => $oid],
-            ['$set' => ['name' => $name, 'position' => $position, 'active' => $active, 'updatedAt' => $now]]
+            [
+                '$set' => [
+                    'name' => $name,
+                    'imageUrl' => $imageUrl,
+                    'position' => $position,
+                    'active' => $active,
+                    'updatedAt' => $now,
+                ],
+            ]
         );
 
         RedisConnection::deleteByPrefix('catalog:');
@@ -2694,7 +2825,11 @@ class ApiController
         $redisOk = RedisConnection::ping();
         $esHealth = ElasticsearchClient::health();
         $settings = MongoConnection::findOne('SystemSettings');
-        if ($settings !== null && isset($settings['paymentGateway']['encryptedCredentials'])) {
+        if (
+            $settings !== null
+            && isset($settings['paymentGateway']['encryptedCredentials'])
+            && $settings['paymentGateway']['encryptedCredentials'] !== ''
+        ) {
             // RN09: nunca retornar credenciais em texto aberto
             $settings['paymentGateway']['encryptedCredentials'] = '********';
         }
@@ -2734,7 +2869,7 @@ class ApiController
         $logoUrl = trim((string) ($body['logoUrl'] ?? ''));
 
         $update = [
-            'establishmentName' => trim((string) ($body['establishmentName'] ?? 'MGZ Sorveteria & Açaí')),
+            'establishmentName' => trim((string) ($body['establishmentName'] ?? 'MGZ')) ?: 'MGZ',
             'kitchenOutputMode' => $kitchenMode,
             'cpfEnabled' => (bool) ($body['cpfEnabled'] ?? true),
             'inactivityTimeoutSeconds' => max(15, (int) ($body['inactivityTimeoutSeconds'] ?? 60)),
@@ -2748,15 +2883,35 @@ class ApiController
         }
 
         $settings = MongoConnection::findOne('SystemSettings');
+        $settingsId = $settings['_id'] ?? null;
         if ($settings !== null) {
             MongoConnection::updateOne('SystemSettings', ['_id' => new ObjectId($settings['_id'])], ['$set' => $update]);
+        } else {
+            $newSettingsId = new ObjectId();
+            $settingsId = (string) $newSettingsId;
+            MongoConnection::insertMany('SystemSettings', [array_merge([
+                '_id' => $newSettingsId,
+                'logoUrl' => '/assets/images/logo-mgz.svg',
+                'inactivityCountdownSeconds' => 15,
+                'paymentGateway' => [
+                    'environment' => 'homologacao',
+                    'apiEndpoint' => '',
+                    'encryptedCredentials' => '',
+                    'enabledMethods' => ['PIX', 'Cartão de Crédito', 'Cartão de Débito', 'Dinheiro'],
+                ],
+                'printRouting' => [
+                    'customerCoupon' => null,
+                    'kitchenTicket' => null,
+                    'cashierReprint' => null,
+                ],
+            ], $update)]);
         }
 
         $finalLogoUrl = $logoUrl !== '' ? $logoUrl : (string) ($settings['logoUrl'] ?? '/assets/images/logo-mgz.svg');
         $update['logoUrl'] = $finalLogoUrl;
 
         RedisConnection::deleteByPrefix('catalog:store:');
-        $this->logAudit('audit', 'INFO', 'ROOT_SETTINGS_UPDATED', $actor, 'SystemSettings', $settings['_id'] ?? null, [
+        $this->logAudit('audit', 'INFO', 'ROOT_SETTINGS_UPDATED', $actor, 'SystemSettings', $settingsId, [
             'establishmentName' => $update['establishmentName'],
             'kitchenOutputMode' => $kitchenMode,
             'cpfEnabled' => $update['cpfEnabled'],
@@ -2841,6 +2996,7 @@ class ApiController
 
         $logoUrl = '/assets/uploads/branding/' . $filename;
         $settings = MongoConnection::findOne('SystemSettings');
+        $settingsId = $settings['_id'] ?? null;
         if ($settings !== null) {
             MongoConnection::updateOne(
                 'SystemSettings',
@@ -2853,10 +3009,37 @@ class ApiController
                     ],
                 ]
             );
+        } else {
+            $newSettingsId = new ObjectId();
+            $settingsId = (string) $newSettingsId;
+            MongoConnection::insertMany('SystemSettings', [[
+                '_id' => $newSettingsId,
+                'establishmentName' => 'MGZ',
+                'logoUrl' => $logoUrl,
+                'inactivityTimeoutSeconds' => 60,
+                'inactivityCountdownSeconds' => 15,
+                'panelReadyDisplayMinutes' => 5,
+                'maxProductImageSizeKb' => 2048,
+                'cpfEnabled' => true,
+                'kitchenOutputMode' => 'Tela da Cozinha (KDS)',
+                'paymentGateway' => [
+                    'environment' => 'homologacao',
+                    'apiEndpoint' => '',
+                    'encryptedCredentials' => '',
+                    'enabledMethods' => ['PIX', 'Cartão de Crédito', 'Cartão de Débito', 'Dinheiro'],
+                ],
+                'printRouting' => [
+                    'customerCoupon' => null,
+                    'kitchenTicket' => null,
+                    'cashierReprint' => null,
+                ],
+                'updatedByUserId' => new ObjectId($actor['id']),
+                'updatedAt' => new UTCDateTime(),
+            ]]);
         }
 
         RedisConnection::deleteByPrefix('catalog:store:');
-        $this->logAudit('audit', 'INFO', 'ESTABLISHMENT_LOGO_UPDATED', $actor, 'SystemSettings', $settings['_id'] ?? null, [
+        $this->logAudit('audit', 'INFO', 'ESTABLISHMENT_LOGO_UPDATED', $actor, 'SystemSettings', $settingsId, [
             'logoUrl' => $logoUrl,
             'sizeBytes' => $size,
         ]);
@@ -2864,7 +3047,7 @@ class ApiController
         $this->json([
             'ok' => true,
             'logoUrl' => $logoUrl,
-            'establishmentName' => (string) ($settings['establishmentName'] ?? 'MGZ Sorveteria & Açaí'),
+            'establishmentName' => (string) ($settings['establishmentName'] ?? 'MGZ'),
         ], 201);
     }
 

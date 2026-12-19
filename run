@@ -9,12 +9,21 @@ if [ -f .env ]; then
     set +a
 fi
 
+TTY_ARGS=()
+if [ ! -t 0 ]; then
+    TTY_ARGS=(-T)
+fi
+
 function ps {
     docker compose ps
 }
 
 function up {
     docker compose up "${@}"
+}
+
+function up:prod {
+    docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build "${@}"
 }
 
 function down {
@@ -29,15 +38,15 @@ function composer {
     docker run --rm --interactive \
         -e COMPOSER_CACHE_DIR="/app/.cache/composer" \
         -u "$(id -u):$(id -g)" -v "$(pwd):/app" \
-        -w /app composer:2.7.2 composer "${@}"
+        -w /app composer:2 composer "${@}"
 }
 
 function nginx:check {
-    docker compose exec web nginx -t
+    docker compose exec "${TTY_ARGS[@]}" web nginx -t
 }
 
 function nginx:reload {
-    docker compose exec web nginx -s reload
+    docker compose exec "${TTY_ARGS[@]}" web nginx -s reload
 }
 
 function php:console {
@@ -53,13 +62,49 @@ function redis:console {
 }
 
 function db:populate {
-    docker compose exec php php database/Populate/populate.php
+    docker compose exec "${TTY_ARGS[@]}" php php database/Populate/populate.php
 }
 
 function test {
-    TEST_PATH="${@:-tests}"
-    docker compose exec php ./vendor/bin/phpunit --color=always --testdox ${TEST_PATH}
+    local test_path=("${@}")
+    if [ ${#test_path[@]} -eq 0 ]; then
+        test_path=("tests")
+    fi
+    docker compose exec "${TTY_ARGS[@]}" php ./vendor/bin/phpunit --color=always --testdox "${test_path[@]}"
+}
+
+function codecept {
+    docker compose run --rm --no-deps "${TTY_ARGS[@]}" php ./vendor/bin/codecept "${@}"
+}
+
+function test:browser {
+    local test_path=("${@}")
+    if [ ${#test_path[@]} -eq 0 ]; then
+        test_path=("tests/Acceptance")
+    fi
+    docker compose exec "${TTY_ARGS[@]}" php ./vendor/bin/codecept run acceptance "${test_path[@]}"
+}
+
+function phpcs {
+    local target_path=("${@}")
+    if [ ${#target_path[@]} -eq 0 ]; then
+        target_path=(".")
+    fi
+    docker compose run --rm --no-deps "${TTY_ARGS[@]}" php ./vendor/bin/phpcs "${target_path[@]}"
+}
+
+function phpcbf {
+    local target_path=("${@}")
+    if [ ${#target_path[@]} -eq 0 ]; then
+        target_path=(".")
+    fi
+    docker compose run --rm --no-deps "${TTY_ARGS[@]}" php ./vendor/bin/phpcbf "${target_path[@]}"
+}
+
+function phpstan {
+    docker compose run --rm --no-deps "${TTY_ARGS[@]}" php ./vendor/bin/codecept build
+    docker compose run --rm --no-deps "${TTY_ARGS[@]}" php ./vendor/bin/phpstan analyse --memory-limit 1G "${@}"
 }
 
 TIMEFORMAT=$'\nTask completed in %3lR'
-time ${@}
+time "${@}"

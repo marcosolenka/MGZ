@@ -10,12 +10,12 @@ Documentação completa do projeto disponível na [Wiki do MGZ](https://github.c
 
 | Container | Tecnologia | Função | Porta |
 | --- | --- | --- | --- |
-| `mgz_nginx` | Nginx 1.27 Alpine | Proxy reverso (`/` → Frontend, `/api` → PHP, `/assets` → estáticos) | `8000` (`NGINX_PORT`) |
-| `mgz_frontend` | React 18 + Vite (Node 20) | Interface do Totem, Caixa, Admin, Root, KDS e Painel | `5173` (`FRONTEND_PORT`) |
-| `mgz_php` | PHP 8.3-FPM (`ext-mongodb`, `ext-redis`) | API REST e regras de negócio | `9000` (interna) |
-| `mgz_mongodb` | MongoDB 7 | Banco de dados principal (*Source of Truth* — 13 coleções) | `27017` |
-| `mgz_redis` | Redis 7 Alpine | Cache em memória do catálogo (TTL 5 min / 300 s + invalidação imediata) | `6379` |
-| `mgz_elasticsearch` | Elasticsearch 8.15 | Motor de busca textual do catálogo (`mgz_catalog_items`) | `9200` |
+| `mgz_nginx` | Nginx 1.30 Alpine (Stable) | Proxy reverso (`/` → Frontend, `/api` → PHP, `/assets` → estáticos) + Gzip | `8000` (`NGINX_PORT`) |
+| `mgz_frontend` | React 19 + Vite 8 (Node 26 LTS / Nginx 1.30 em prod) | Interface do Totem, Caixa, Admin, Root, KDS e Painel | `5173` (`FRONTEND_PORT`, apenas dev) |
+| `mgz_php` | PHP 8.4-FPM Alpine (`ext-mongodb`, `ext-redis`, `opcache`) | API REST e regras de negócio (`pm = ondemand` para VPS) | `9000` (interna) |
+| `mgz_mongodb` | MongoDB 8 (LTS até out/2029) | Banco de dados principal (*Source of Truth* — 13 coleções) | `127.0.0.1:27017` |
+| `mgz_redis` | Redis 7.4 Alpine (Extended LTS até dez/2029) | Cache em memória do catálogo (TTL 5 min / 300 s + invalidação imediata) | `127.0.0.1:6379` |
+| `mgz_elasticsearch` | Elasticsearch 8.19 | Motor de busca textual do catálogo (`mgz_catalog_items`) | `127.0.0.1:9200` |
 
 ---
 
@@ -61,16 +61,16 @@ Verifique se todos os serviços estão ativos e saudáveis (`healthy`):
 ./run ps
 ```
 
-### 4. Popular os bancos de dados (MongoDB, Redis e Elasticsearch)
+### 4. Inicializar os bancos de dados (MongoDB, Redis e Elasticsearch)
 
 ```bash
 ./run db:populate
 ```
 
-Esse comando executa `database/Populate/populate.php` e:
-* Popula as **13 coleções do MongoDB** com **65 dias (2+ meses)** de pedidos históricos, pagamentos, logs de auditoria, agentes de impressão, configurações e pedidos ativos do dia;
-* Aquece o cache do catálogo no **Redis** (`catalog:*` com TTL de 5 minutos);
-* Cria e indexa o catálogo no **Elasticsearch** (`mgz_catalog_items` com suporte a acentuação e *fuzzy search*).
+Esse comando executa `database/Populate/populate.php` em modo limpo e:
+* Limpa o **MongoDB**, cria os índices necessários e insere apenas o **usuário `root` inicial** e o documento mínimo de `SystemSettings` (sem pré-cadastros de cardápio, pedidos, terminais ou agentes);
+* Limpa o cache do catálogo no **Redis** (`catalog:*`);
+* Recria o índice vazio no **Elasticsearch** (`mgz_catalog_items` com suporte a acentuação e *fuzzy search*).
 
 ---
 
@@ -88,17 +88,13 @@ Com os containeres em execução, acesse pelo navegador:
 
 ---
 
-## Usuários de Teste
+## Acesso Inicial (`root`)
 
-Criados automaticamente pelo script `./run db:populate`:
+Criado automaticamente pelo script `./run db:populate` (altere a senha após o primeiro login ou defina `ROOT_USER`, `ROOT_NAME` e `ROOT_PASSWORD` no `.env`):
 
-| Usuário | Senha | Perfil (`role`) | Permissões |
+| Usuário | Senha padrão | Perfil (`role`) | Permissões |
 | --- | --- | --- | --- |
 | `root` | `root123` | `root` | Acesso total (Root, Admin/Dashboards, Caixa, KDS e Painel) |
-| `admin` | `admin123` | `admin` | Dashboards, gestão de cardápio/disponibilidade e Caixa |
-| `emilly` | `admin123` | `admin` | Dashboards, gestão de cardápio/disponibilidade e Caixa |
-| `caixa1` | `caixa123` | `caixa` | Apenas atendimento de balcão (pagamentos em dinheiro e entregas) |
-| `caixa2` | `caixa123` | `caixa` | Apenas atendimento de balcão (pagamentos em dinheiro e entregas) |
 
 ---
 
@@ -106,12 +102,13 @@ Criados automaticamente pelo script `./run db:populate`:
 
 | Comando | Descrição |
 | --- | --- |
-| `./run up -d` | Sobe todos os containeres em segundo plano |
+| `./run up -d` | Sobe todos os containeres em modo desenvolvimento |
+| `./run up:prod` | Sobe o sistema otimizado para VPS/produção (frontend estático via Nginx, OPcache sem revalidação e limites enxutos de RAM) |
 | `./run down` | Para e remove os containeres (mantém os volumes de dados) |
 | `docker compose down -v` | Para os containeres e apaga todos os volumes de dados |
 | `./run ps` | Lista o status dos containeres |
 | `./run logs [serviço]` | Acompanha os logs (ex.: `./run logs php`, `./run logs web`) |
-| `./run db:populate` | Recria e popula MongoDB (2+ meses), Redis e Elasticsearch |
+| `./run db:populate` | Reseta e inicializa MongoDB (apenas `root` + `SystemSettings`), Redis e Elasticsearch |
 | `./run db:console` | Abre o console interativo `mongosh` no banco `mgz_development` |
 | `./run redis:console` | Abre o `redis-cli` no container do Redis |
 | `./run nginx:check` | Valida a sintaxe da configuração do Nginx |

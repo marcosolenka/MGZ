@@ -1,6 +1,12 @@
+x-logging: &default-logging
+  driver: "json-file"
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   web:
-    image: nginx:1.27-alpine
+    image: nginx:1.30-alpine
     container_name: mgz_nginx
     working_dir: /var/www
     volumes:
@@ -13,23 +19,28 @@ services:
     depends_on:
       - php
       - frontend
+    mem_limit: 96m
+    logging: *default-logging
     restart: unless-stopped
 
   frontend:
     build:
       context: ./frontend
       dockerfile: Dockerfile
+      target: dev
     container_name: mgz_frontend
     working_dir: /app
     volumes:
       - ./frontend:/app
       - frontend_node_modules:/app/node_modules
     ports:
-      - "${FRONTEND_PORT:-5173}:5173"
+      - "127.0.0.1:${FRONTEND_PORT:-5173}:5173"
     environment:
       - CHOKIDAR_USEPOLLING=true
     networks:
       - mgz-network
+    mem_limit: 384m
+    logging: *default-logging
     restart: unless-stopped
 
   php:
@@ -39,10 +50,13 @@ services:
     container_name: mgz_php
     working_dir: /var/www
     env_file:
-      - .env
+      - path: .env
+        required: false
     volumes:
       - .:/var/www
       - ./php/uploads.ini:/usr/local/etc/php/conf.d/uploads.ini:ro
+      - ./php/opcache.ini:/usr/local/etc/php/conf.d/opcache.ini:ro
+      - ./php/fpm-pool.conf:/usr/local/etc/php-fpm.d/zz-vps.conf:ro
     networks:
       - mgz-network
     depends_on:
@@ -52,20 +66,23 @@ services:
         condition: service_healthy
       elasticsearch:
         condition: service_healthy
+    mem_limit: 256m
+    logging: *default-logging
     restart: unless-stopped
 
   mongodb:
-    image: mongo:7
+    image: mongo:8
     container_name: mgz_mongodb
-    command: ["mongod", "--wiredTigerCacheSizeGB", "0.25"]
+    command: ["mongod", "--wiredTigerCacheSizeGB", "0.25", "--quiet"]
     env_file:
-      - .env
+      - path: .env
+        required: false
     environment:
       MONGO_INITDB_ROOT_USERNAME: "${MONGO_USERNAME}"
       MONGO_INITDB_ROOT_PASSWORD: "${MONGO_PASSWORD}"
       MONGO_INITDB_DATABASE: "${MONGO_DATABASE}"
     ports:
-      - "27017:27017"
+      - "127.0.0.1:27017:27017"
     volumes:
       - mongodata:/data/db
     networks:
@@ -76,14 +93,25 @@ services:
       timeout: 5s
       retries: 10
       start_period: 15s
+    mem_limit: 512m
+    logging: *default-logging
     restart: unless-stopped
 
   redis:
-    image: redis:7-alpine
+    image: redis:7.4-alpine
     container_name: mgz_redis
-    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru"]
+    command:
+      - "redis-server"
+      - "--appendonly"
+      - "yes"
+      - "--save"
+      - ""
+      - "--maxmemory"
+      - "96mb"
+      - "--maxmemory-policy"
+      - "allkeys-lru"
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redisdata:/data
     networks:
@@ -93,18 +121,21 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+    mem_limit: 128m
+    logging: *default-logging
     restart: unless-stopped
 
   elasticsearch:
-    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.3
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.19.0
     container_name: mgz_elasticsearch
     environment:
       - discovery.type=single-node
       - xpack.security.enabled=false
       - xpack.ml.enabled=false
-      - ES_JAVA_OPTS=-Xms256m -Xmx384m
+      - indices.memory.index_buffer_size=10%
+      - ES_JAVA_OPTS=-Xms192m -Xmx256m
     ports:
-      - "9200:9200"
+      - "127.0.0.1:9200:9200"
     volumes:
       - esdata:/usr/share/elasticsearch/data
     networks:
@@ -115,6 +146,8 @@ services:
       timeout: 5s
       retries: 20
       start_period: 30s
+    mem_limit: 512m
+    logging: *default-logging
     restart: unless-stopped
 
 networks:

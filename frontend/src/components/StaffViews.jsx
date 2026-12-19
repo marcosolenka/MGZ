@@ -884,7 +884,7 @@ export function AdminProductsView({ user, branding, initialView = 'active', onUs
     categoryId: '',
     price: '',
     sizes: '',
-    image: '/assets/images/products/casquinha-artesanal.svg',
+    image: '',
     flavorIds: [],
     extraIds: [],
     available: true,
@@ -926,8 +926,8 @@ export function AdminProductsView({ user, branding, initialView = 'active', onUs
       description: '',
       categoryId: categories[0]?._id || '',
       price: '',
-      sizes: '300ml, 500ml',
-      image: availableImages[0] || '/assets/images/products/casquinha-artesanal.svg',
+      sizes: '',
+      image: availableImages[0] || '',
       flavorIds: [],
       extraIds: [],
       available: true,
@@ -945,7 +945,7 @@ export function AdminProductsView({ user, branding, initialView = 'active', onUs
       categoryId: prod.categoryId || categories[0]?._id || '',
       price: String(prod.price ?? ''),
       sizes: (prod.sizes || []).join(', '),
-      image: prod.images?.[0] || '/assets/images/products/casquinha-artesanal.svg',
+      image: prod.images?.[0] || '',
       flavorIds: (prod.flavors || []).map((f) => f.flavorId),
       extraIds: (prod.extras || []).map((e) => e.extraId),
       available: Boolean(prod.available),
@@ -1403,7 +1403,11 @@ export function AdminCategoriesView({ user, branding, initialView = 'active', on
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState(null);
-  const [form, setForm] = useState({ name: '', position: '', active: true });
+  const [form, setForm] = useState({ name: '', position: '', imageUrl: '', active: true });
+  const [maxImageSizeKb, setMaxImageSizeKb] = useState(2048);
+  const [maxImageSizeLabel, setMaxImageSizeLabel] = useState('2 MB');
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [uploadError, setUploadError] = useState('');
   const [saving, setSaving] = useState(false);
 
   const loadCategories = useCallback(async () => {
@@ -1418,6 +1422,8 @@ export function AdminCategoriesView({ user, branding, initialView = 'active', on
     }
     const data = await res.json();
     setCategories(data.categories || []);
+    if (data.maxImageSizeKb) setMaxImageSizeKb(data.maxImageSizeKb);
+    if (data.maxImageSizeLabel) setMaxImageSizeLabel(data.maxImageSizeLabel);
   }, [onNavigate]);
 
   useEffect(() => {
@@ -1427,20 +1433,56 @@ export function AdminCategoriesView({ user, branding, initialView = 'active', on
   const openCreateModal = () => {
     setEditingId(null);
     setFeedback({ type: '', text: '' });
+    setUploadError('');
     const nextPos = categories.reduce((max, c) => Math.max(max, Number(c.position || 0)), 0) + 1;
-    setForm({ name: '', position: String(nextPos), active: true });
+    setForm({ name: '', position: String(nextPos), imageUrl: '', active: true });
     setModalOpen(true);
   };
 
   const openEditModal = (cat) => {
     setEditingId(cat._id);
     setFeedback({ type: '', text: '' });
+    setUploadError('');
     setForm({
       name: cat.name || '',
       position: String(cat.position ?? 1),
+      imageUrl: cat.imageUrl || '',
       active: Boolean(cat.active),
     });
     setModalOpen(true);
+  };
+
+  const handleCategoryImageChange = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setUploadError('');
+    const maxBytes = maxImageSizeKb * 1024;
+    if (file.size > maxBytes) {
+      setUploadError(`A imagem selecionada excede o tamanho máximo permitido de ${maxImageSizeLabel}.`);
+      return;
+    }
+
+    setUploadingImage(true);
+    try {
+      const formData = new FormData();
+      formData.append('image', file);
+      const res = await fetch('/api/admin/categories/upload-image', {
+        method: 'POST',
+        body: formData,
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setUploadError(data.error || 'Falha ao enviar a imagem da categoria.');
+        return;
+      }
+      setForm((prev) => ({ ...prev, imageUrl: data.imageUrl }));
+    } catch {
+      setUploadError('Erro de conexão ao enviar a imagem da categoria.');
+    } finally {
+      setUploadingImage(false);
+    }
   };
 
   const handleSave = async (e) => {
@@ -1456,6 +1498,7 @@ export function AdminCategoriesView({ user, branding, initialView = 'active', on
         body: JSON.stringify({
           name: form.name,
           position: form.position !== '' ? Number(form.position) : null,
+          imageUrl: form.imageUrl,
           active: form.active,
         }),
       });
@@ -1599,7 +1642,11 @@ export function AdminCategoriesView({ user, branding, initialView = 'active', on
               filtered.map((cat) => (
                 <div key={cat._id} className={`admin-prod-row ${!cat.active ? 'inactive-row' : ''}`}>
                   <div className="admin-prod-left">
-                    <div className="cat-pos-badge">#{cat.position ?? '-'}</div>
+                    {cat.imageUrl ? (
+                      <img src={cat.imageUrl} alt={cat.name} className="cat-list-icon" />
+                    ) : (
+                      <div className="cat-pos-badge">#{cat.position ?? '-'}</div>
+                    )}
                     <div>
                       <div className="admin-prod-title">
                         <strong>{cat.name}</strong>
@@ -1663,6 +1710,46 @@ export function AdminCategoriesView({ user, branding, initialView = 'active', on
                   placeholder="Ex.: 1, 2, 3..."
                 />
               </label>
+
+              <div className="upload-field-group">
+                <span className="upload-field-label">Ícone / Imagem da Categoria</span>
+                <div className="upload-box">
+                  {form.imageUrl ? (
+                    <img
+                      src={form.imageUrl}
+                      alt={form.name || 'Prévia da categoria'}
+                      className="logo-upload-preview"
+                    />
+                  ) : (
+                    <div className="cat-pos-badge">{(form.name || '?').trim().charAt(0).toUpperCase() || '?'}</div>
+                  )}
+                  <div className="upload-controls">
+                    <label className="upload-btn-label">
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp,image/gif,image/svg+xml"
+                        onChange={handleCategoryImageChange}
+                        disabled={uploadingImage}
+                      />
+                      {uploadingImage ? 'Enviando imagem...' : 'Enviar ícone/imagem'}
+                    </label>
+                    {form.imageUrl && (
+                      <button
+                        type="button"
+                        className="btn-ghost"
+                        onClick={() => setForm((prev) => ({ ...prev, imageUrl: '' }))}
+                      >
+                        Remover imagem
+                      </button>
+                    )}
+                    <span className="upload-limit-badge">
+                      Tamanho máximo permitido: <strong>{maxImageSizeLabel}</strong>
+                    </span>
+                    <span className="upload-formats-hint">Formatos aceitos: JPG, PNG, WEBP, GIF ou SVG</span>
+                  </div>
+                </div>
+                {uploadError && <div className="form-error">{uploadError}</div>}
+              </div>
 
               <label className="checkbox-row">
                 <input
@@ -3725,7 +3812,7 @@ export function PanelView({ onNavigate }) {
       <header className="panel-topbar">
         <div className="panel-brand">
           <img src={panel?.logoUrl || '/assets/images/logo-mgz.svg'} alt="MGZ" />
-          <h1>{panel?.establishmentName || 'MGZ Sorveteria & Açaí'}</h1>
+          <h1>{panel?.establishmentName || 'MGZ'}</h1>
         </div>
         <button className="btn-ghost-dark" onClick={() => onNavigate('/')}>
           ← Totem
