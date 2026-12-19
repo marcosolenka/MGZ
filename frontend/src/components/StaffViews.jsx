@@ -4534,7 +4534,35 @@ export function PanelView({ branding, onNavigate }) {
   const [panel, setPanel] = useState(null);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [audioBlocked, setAudioBlocked] = useState(false);
+  const [isBlinking, setIsBlinking] = useState(false);
   const lastCallSigRef = useRef(null);
+  const blinkTokenRef = useRef(0);
+
+  const triggerPanelAlert = useCallback(
+    async (soundUrl, allowSound) => {
+      blinkTokenRef.current += 1;
+      const token = blinkTokenRef.current;
+      setIsBlinking(true);
+
+      const finishBlink = () => {
+        if (blinkTokenRef.current === token) {
+          setIsBlinking(false);
+        }
+      };
+
+      if (!allowSound) {
+        setTimeout(finishBlink, 2600);
+        return;
+      }
+
+      const playRes = await playAlertSound(soundUrl || '', {
+        minDurationMs: 2200,
+        onEnd: finishBlink,
+      });
+      setAudioBlocked(Boolean(playRes.blocked));
+    },
+    []
+  );
 
   const loadPanel = useCallback(async () => {
     const res = await fetch('/api/panel');
@@ -4542,6 +4570,7 @@ export function PanelView({ branding, onNavigate }) {
       const errData = await res.json().catch(() => ({}));
       setPanel(null);
       lastCallSigRef.current = null;
+      setIsBlinking(false);
       setTerminalAuthError(errData?.error || '');
       setTerminalAuth('unauthorized');
       return;
@@ -4555,14 +4584,11 @@ export function PanelView({ branding, onNavigate }) {
       const lc = data.lastCalled;
       const callSig = lc ? `${lc._id}:${lc.lastCalledAt || lc.readyAt || ''}` : '';
       if (lastCallSigRef.current !== null && callSig !== '' && callSig !== lastCallSigRef.current) {
-        if (soundEnabled) {
-          const playRes = await playAlertSound(data.alertSoundUrl || '');
-          setAudioBlocked(Boolean(playRes.blocked));
-        }
+        triggerPanelAlert(data.alertSoundUrl || '', soundEnabled);
       }
       lastCallSigRef.current = callSig;
     }
-  }, [soundEnabled]);
+  }, [soundEnabled, triggerPanelAlert]);
 
   useEffect(() => {
     loadPanel();
@@ -4579,8 +4605,7 @@ export function PanelView({ branding, onNavigate }) {
     setSoundEnabled(next);
     if (next) {
       await unlockAudio();
-      const res = await playAlertSound(panel?.alertSoundUrl || '');
-      setAudioBlocked(Boolean(res.blocked));
+      triggerPanelAlert(panel?.alertSoundUrl || '', true);
     } else {
       setAudioBlocked(false);
     }
@@ -4631,14 +4656,19 @@ export function PanelView({ branding, onNavigate }) {
         <section className="panel-col ready-col">
           <h2>PRONTOS PARA RETIRADA</h2>
           {panel?.lastCalled && (
-            <div className="panel-highlight">
+            <div className={`panel-highlight ${isBlinking ? 'panel-highlight-blinking' : ''}`}>
               <span>RETIRE AGORA</span>
               <strong>#{String(panel.lastCalled.requestNumber).padStart(3, '0')}</strong>
             </div>
           )}
           <div className="panel-numbers">
             {(panel?.ready || []).map((o) => (
-              <span key={o._id} className="panel-badge ready">
+              <span
+                key={o._id}
+                className={`panel-badge ready ${
+                  isBlinking && panel?.lastCalled?._id === o._id ? 'panel-badge-blinking' : ''
+                }`}
+              >
                 #{String(o.requestNumber).padStart(3, '0')}
               </span>
             ))}
