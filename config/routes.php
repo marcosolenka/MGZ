@@ -32,6 +32,7 @@ Route::get('/api/cashier/orders', [ApiController::class, 'cashierOrders'])->name
 Route::post('/api/cashier/orders/{id}/confirm', [ApiController::class, 'cashierConfirmCash'])->name('api.cashier.confirm');
 Route::post('/api/cashier/orders/{id}/cancel', [ApiController::class, 'cashierCancelCash'])->name('api.cashier.cancel');
 Route::post('/api/cashier/orders/{id}/advance', [ApiController::class, 'cashierAdvanceOrder'])->name('api.cashier.advance');
+Route::post('/api/cashier/orders/{id}/recall', [ApiController::class, 'cashierRecallOrder'])->name('api.cashier.recall');
 Route::post('/api/cashier/orders/{id}/reprint', [ApiController::class, 'cashierReprintOrder'])->name('api.cashier.reprint');
 
 // Módulo KDS — Tela da Cozinha (RF37-RF39)

@@ -1161,6 +1161,60 @@ class ApiController
     }
 
     /**
+     * RF26 / RN16: Rechama uma senha com status Pronto no Painel de Senhas, disparando novo destaque visual e alerta sonoro.
+     */
+    public function cashierRecallOrder(Request $request): void
+    {
+        $actor = $this->requireRoles(['caixa', 'admin', 'root']);
+        if ($actor === null) {
+            return;
+        }
+
+        $id = (string) $request->getParam('id', '');
+        if (preg_match('/^[a-f0-9]{24}$/i', $id) !== 1) {
+            $this->json(['error' => 'ID inválido'], 400);
+            return;
+        }
+
+        $oid = new ObjectId($id);
+        $order = MongoConnection::findOne('Orders', ['_id' => $oid]);
+        if ($order === null) {
+            $this->json(['error' => 'Pedido não encontrado.'], 404);
+            return;
+        }
+
+        if (($order['status'] ?? '') !== 'Pronto') {
+            $this->json(['error' => 'Apenas pedidos com status Pronto podem ser rechamados no painel.'], 409);
+            return;
+        }
+
+        $now = new UTCDateTime();
+        MongoConnection::updateOne(
+            'Orders',
+            ['_id' => $oid, 'status' => 'Pronto'],
+            [
+                '$set' => [
+                    'lastCalledAt' => $now,
+                    'updatedAt' => $now,
+                ],
+                '$inc' => ['recallCount' => 1],
+            ]
+        );
+
+        $requestNumber = (int) ($order['requestNumber'] ?? 0);
+        $this->logAudit('audit', 'INFO', 'ORDER_RECALLED', $actor, 'Orders', $id, [
+            'requestNumber' => $requestNumber,
+        ]);
+
+        $this->json([
+            'ok' => true,
+            'orderId' => $id,
+            'requestNumber' => $requestNumber,
+            'lastCalledAt' => $now->toDateTime()->format(DATE_ATOM),
+        ]);
+    }
+
+    /**
      * RF27 / RN06 / RN10: Reimpressão de Cupom do Cliente ou Comanda da Cozinha apenas para pedidos pagos.
      */
     public function cashierReprintOrder(Request $request): void

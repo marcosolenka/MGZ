@@ -2136,6 +2136,7 @@ export function CashierView({ user, branding, onUserUpdated, onNavigate, onLogou
   const [confirmModal, setConfirmModal] = useState(null); // { type: 'confirm' | 'cancel', order }
   const [processingModal, setProcessingModal] = useState(false);
   const [reprintingKey, setReprintingKey] = useState('');
+  const [recallingId, setRecallingId] = useState('');
   const [reprintPreview, setReprintPreview] = useState(null);
   const [feedback, setFeedback] = useState({ type: '', text: '' });
 
@@ -2219,6 +2220,27 @@ export function CashierView({ user, branding, onUserUpdated, onNavigate, onLogou
       loadOrders();
     } finally {
       setProcessingModal(false);
+    }
+  };
+
+  const handleRecallOrder = async (order) => {
+    setRecallingId(order._id);
+    setFeedback({ type: '', text: '' });
+    try {
+      const res = await fetch(`/api/cashier/orders/${order._id}/recall`, { method: 'POST' });
+      const body = await res.json().catch(() => ({}));
+      const ticketLabel = `#${String(order.requestNumber).padStart(3, '0')}`;
+      if (!res.ok) {
+        setFeedback({ type: 'error', text: body.error || 'Não foi possível rechamar a senha.' });
+        return;
+      }
+      setFeedback({
+        type: 'success',
+        text: `Senha ${ticketLabel} rechamada no Painel de Senhas com alerta sonoro!`,
+      });
+      loadOrders();
+    } finally {
+      setRecallingId('');
     }
   };
 
@@ -2380,6 +2402,16 @@ export function CashierView({ user, branding, onUserUpdated, onNavigate, onLogou
                     {o.status !== 'Entregue' && (
                       <button className="btn-primary" onClick={() => postAction(`/api/cashier/orders/${o._id}/advance`)}>
                         {o.status === 'Em Preparo' ? 'Marcar Pronto e Chamar' : 'Confirmar Entrega (Baixa)'}
+                      </button>
+                    )}
+                    {o.status === 'Pronto' && (
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        disabled={recallingId === o._id}
+                        onClick={() => handleRecallOrder(o)}
+                      >
+                        {recallingId === o._id ? 'Rechamando...' : '🔊 Rechamar Senha'}
                       </button>
                     )}
                     <button
