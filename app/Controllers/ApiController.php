@@ -999,11 +999,58 @@ class ApiController
 
     // ==================== CAIXA (RF23-RF27, RN05, RN08) ====================
 
+    /**
+     * RN08: Transiciona automaticamente pedidos 'Pronto' para 'Entregue' após
+     * panelReadyDisplayMinutes minutos de exibição no painel sem nova chamada/baixa manual.
+     *
+     * @param array<string, mixed>|null $settings
+     */
+    private function expireReadyOrders(?array $settings = null): int
+    {
+        $cfg = $settings ?? MongoConnection::findOne('SystemSettings');
+        $minutes = max(1, min(120, (int) ($cfg['panelReadyDisplayMinutes'] ?? 5)));
+        $nowTs = time();
+        $cutoff = new UTCDateTime(($nowTs - ($minutes * 60)) * 1000);
+        $now = new UTCDateTime($nowTs * 1000);
+
+        $modified = MongoConnection::updateMany(
+            'Orders',
+            [
+                'status' => 'Pronto',
+                '$or' => [
+                    ['lastCalledAt' => ['$lte' => $cutoff]],
+                    ['lastCalledAt' => null, 'readyAt' => ['$lte' => $cutoff]],
+                    ['lastCalledAt' => ['$exists' => false], 'readyAt' => ['$lte' => $cutoff]],
+                ],
+            ],
+            [
+                '$set' => [
+                    'status' => 'Entregue',
+                    'doneAt' => $now,
+                    'autoDelivered' => true,
+                    'updatedAt' => $now,
+                ],
+                '$inc' => ['statusVersion' => 1],
+            ]
+        );
+
+        if ($modified > 0) {
+            $this->logAudit('audit', 'INFO', 'ORDER_AUTO_DELIVERED', null, 'Orders', null, [
+                'expiredCount' => $modified,
+                'panelReadyDisplayMinutes' => $minutes,
+            ]);
+        }
+
+        return $modified;
+    }
+
     public function cashierOrders(Request $request): void
     {
         if ($this->requireRoles(['caixa', 'admin', 'root']) === null) {
             return;
         }
+
+        $this->expireReadyOrders();
 
         $pending = MongoConnection::find(
             'Orders',
@@ -1399,6 +1446,8 @@ class ApiController
         }
 
         $settings = MongoConnection::findOne('SystemSettings');
+        $this->expireReadyOrders($settings);
+
         $preparing = MongoConnection::find(
             'Orders',
             ['status' => 'Em Preparo'],
@@ -1507,6 +1556,9 @@ class ApiController
         }
 
         $settings = MongoConnection::findOne('SystemSettings');
+        $this->expireReadyOrders($settings);
+        $displayMinutes = max(1, min(120, (int) ($settings['panelReadyDisplayMinutes'] ?? 5)));
+
         $preparing = MongoConnection::find(
             'Orders',
             ['status' => 'Em Preparo'],
@@ -1529,6 +1581,7 @@ class ApiController
             'establishmentName' => $settings['establishmentName'] ?? 'MGZ',
             'logoUrl' => $settings['logoUrl'] ?? '/assets/images/logo-mgz.svg',
             'alertSoundUrl' => (string) ($settings['alertSoundUrl'] ?? ''),
+            'panelReadyDisplayMinutes' => $displayMinutes,
             'lastCalled' => $ready[0] ?? null,
             'ready' => $ready,
             'preparing' => $preparing,
@@ -3946,7 +3999,7 @@ class ApiController
             'kitchenOutputMode' => $kitchenMode,
             'cpfEnabled' => (bool) ($body['cpfEnabled'] ?? true),
             'inactivityTimeoutSeconds' => max(15, (int) ($body['inactivityTimeoutSeconds'] ?? 60)),
-            'panelReadyDisplayMinutes' => max(1, (int) ($body['panelReadyDisplayMinutes'] ?? 5)),
+            'panelReadyDisplayMinutes' => max(1, min(120, (int) ($body['panelReadyDisplayMinutes'] ?? 5))),
             'maxProductImageSizeKb' => $maxImageKb,
             'maxAlertAudioSizeKb' => $maxAudioKb,
             'kdsAlertSoundEnabled' => $kdsAlertSoundEnabled,
@@ -3998,6 +4051,8 @@ class ApiController
             'totemLogoSizePx' => $totemLogoSizePx,
             'kitchenOutputMode' => $kitchenMode,
             'cpfEnabled' => $update['cpfEnabled'],
+            'inactivityTimeoutSeconds' => $update['inactivityTimeoutSeconds'],
+            'panelReadyDisplayMinutes' => $update['panelReadyDisplayMinutes'],
             'maxProductImageSizeKb' => $maxImageKb,
             'maxAlertAudioSizeKb' => $maxAudioKb,
             'kdsAlertSoundEnabled' => $kdsAlertSoundEnabled,

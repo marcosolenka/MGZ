@@ -4070,6 +4070,38 @@ export function RootView({ user, branding, onBrandingUpdated, onUserUpdated, onN
               </label>
 
               <div className="root-size-group">
+                <span className="upload-field-label">
+                  Tempo de Exibição de Senha Pronta no Painel (minutos)
+                </span>
+                <input
+                  type="number"
+                  min="1"
+                  max="120"
+                  value={form.panelReadyDisplayMinutes ?? 5}
+                  onChange={(e) =>
+                    setForm({ ...form, panelReadyDisplayMinutes: Number(e.target.value) })
+                  }
+                />
+                <div className="root-size-presets">
+                  {[2, 5, 10, 15, 30].map((mins) => (
+                    <button
+                      type="button"
+                      key={mins}
+                      className={`filter-chip ${
+                        Number(form.panelReadyDisplayMinutes ?? 5) === mins ? 'active' : ''
+                      }`}
+                      onClick={() => setForm({ ...form, panelReadyDisplayMinutes: mins })}
+                    >
+                      {mins} min
+                    </button>
+                  ))}
+                </div>
+                <span className="upload-formats-hint">
+                  Após este tempo em status Pronto sem baixa manual ou rechamada, o pedido muda automaticamente para Entregue e sai do painel (RN08).
+                </span>
+              </div>
+
+              <div className="root-size-group">
                 <span className="upload-field-label">Tamanho Máximo de Upload de Imagem (Produtos)</span>
                 <div className="root-size-inputs">
                   <input

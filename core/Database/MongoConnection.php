@@ -106,6 +106,19 @@ class MongoConnection
 
     /**
      * @param array<string, mixed> $filter
+     * @param array<string, mixed> $update
+     */
+    public static function updateMany(string $collection, array $filter, array $update): int
+    {
+        $bulk = new BulkWrite();
+        $bulk->update($filter, $update, ['multi' => true, 'upsert' => false]);
+        $namespace = self::dbName() . '.' . $collection;
+        $result = self::getManager()->executeBulkWrite($namespace, $bulk);
+        return (int) $result->getModifiedCount();
+    }
+
+    /**
+     * @param array<string, mixed> $filter
      */
     public static function deleteOne(string $collection, array $filter): int
     {
