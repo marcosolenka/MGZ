@@ -71,7 +71,7 @@ services:
     restart: unless-stopped
 
   mongodb:
-    image: mongo:8.0
+    image: mongo:7.0
     container_name: mgz_mongodb
     command: ["mongod", "--wiredTigerCacheSizeGB", "0.25", "--quiet"]
     env_file:
@@ -81,7 +81,6 @@ services:
       MONGO_INITDB_ROOT_USERNAME: "${MONGO_USERNAME}"
       MONGO_INITDB_ROOT_PASSWORD: "${MONGO_PASSWORD}"
       MONGO_INITDB_DATABASE: "${MONGO_DATABASE}"
-      GLIBC_TUNABLES: "glibc.pthread.rseq=0"
     ports:
       - "127.0.0.1:27017:27017"
     volumes:

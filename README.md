@@ -13,7 +13,7 @@ Documentação completa do projeto disponível na [Wiki do MGZ](https://github.c
 | `mgz_nginx` | Nginx 1.30 Alpine (Stable) | Proxy reverso (`/` → Frontend, `/api` → PHP, `/assets` → estáticos) + Gzip | `8000` (`NGINX_PORT`) |
 | `mgz_frontend` | React 19 + Vite 8 (Node 26 LTS / Nginx 1.30 em prod) | Interface do Totem, Caixa, Admin, Root, KDS e Painel | `5173` (`FRONTEND_PORT`, apenas dev) |
 | `mgz_php` | PHP 8.4-FPM Alpine (`ext-mongodb`, `ext-redis`, `opcache`) | API REST e regras de negócio (`pm = ondemand` para VPS) | `9000` (interna) |
-| `mgz_mongodb` | MongoDB 8 (LTS até out/2029) | Banco de dados principal (*Source of Truth* — 13 coleções) | `127.0.0.1:27017` |
+| `mgz_mongodb` | MongoDB 7.0 (estável e compatível com kernel 6.19–7.0) | Banco de dados principal (*Source of Truth* — 13 coleções) | `127.0.0.1:27017` |
 | `mgz_redis` | Redis 7.4 Alpine (Extended LTS até dez/2029) | Cache em memória do catálogo (TTL 5 min / 300 s + invalidação imediata) | `127.0.0.1:6379` |
 | `mgz_elasticsearch` | Elasticsearch 8.19 | Motor de busca textual do catálogo (`mgz_catalog_items`) | `127.0.0.1:9200` |
 
