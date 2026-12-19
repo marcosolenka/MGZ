@@ -30,6 +30,8 @@ export default function TotemView({ branding, onNavigate }) {
   const [store, setStore] = useState({
     establishmentName: 'MGZ',
     logoUrl: '/assets/images/logo-mgz.svg',
+    totemWelcomePhrase: 'Monte seu pedido do seu jeito em poucos toques!',
+    totemLogoSizePx: 120,
     cpfEnabled: true,
     inactivityTimeoutSeconds: 60,
     inactivityCountdownSeconds: 15,
@@ -341,13 +343,19 @@ export default function TotemView({ branding, onNavigate }) {
   // ==================== TELA INICIAL DO TOTEM ====================
   if (screen === 'welcome') {
     const showcaseProducts = products.filter((p) => p.active && p.available && p.images?.[0]).slice(0, 4);
+    const logoSizePx = Math.max(64, Math.min(280, Number(store.totemLogoSizePx || 120)));
     return (
       <div className="kiosk-welcome">
         <div className="welcome-content">
-          <img src={store.logoUrl} alt={store.establishmentName} className="welcome-logo" />
+          <img
+            src={store.logoUrl}
+            alt={store.establishmentName}
+            className="welcome-logo"
+            style={{ height: `${logoSizePx}px`, width: 'auto' }}
+          />
           <h1>{store.establishmentName}</h1>
           <p className="welcome-tagline">
-            Monte seu pedido do seu jeito em poucos toques!
+            {store.totemWelcomePhrase || 'Monte seu pedido do seu jeito em poucos toques!'}
           </p>
 
           {showcaseProducts.length > 0 && (

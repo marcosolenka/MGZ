@@ -58,8 +58,10 @@ button:active {
 }
 
 .welcome-logo {
-  width: 120px;
   height: 120px;
+  width: auto;
+  max-width: 80vw;
+  object-fit: contain;
   border-radius: 28px;
   box-shadow: 0 18px 36px rgba(124, 58, 237, 0.22);
 }
@@ -1904,6 +1906,25 @@ th {
 .terminal-mode-tabs {
   margin-bottom: 18px;
   justify-content: center;
+}
+
+.audio-status-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.btn-ghost-dark.sound-warn {
+  background: rgba(245, 158, 11, 0.22);
+  border-color: rgba(245, 158, 11, 0.65);
+  color: #fde68a;
 }
 
 /* EXPORTAÇÃO DE RELATÓRIOS (CSV / PDF) */

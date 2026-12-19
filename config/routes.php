@@ -68,6 +68,8 @@ Route::get('/api/root/diagnostics', [ApiController::class, 'rootDiagnostics'])->
 Route::get('/api/root/logs', [ApiController::class, 'rootLogs'])->name('api.root.logs');
 Route::post('/api/root/settings', [ApiController::class, 'rootUpdateSettings'])->name('api.root.settings');
 Route::post('/api/root/upload-logo', [ApiController::class, 'rootUploadLogo'])->name('api.root.upload-logo');
+Route::post('/api/root/upload-alert-audio', [ApiController::class, 'rootUploadAlertAudio'])->name('api.root.upload-alert-audio');
+Route::post('/api/root/reset-alert-audio', [ApiController::class, 'rootResetAlertAudio'])->name('api.root.reset-alert-audio');
 Route::post('/api/root/print-agents', [ApiController::class, 'rootCreatePrintAgent'])->name('api.root.print-agents.create');
 Route::put('/api/root/print-agents/{id}', [ApiController::class, 'rootUpdatePrintAgent'])->name('api.root.print-agents.update');
 Route::post('/api/root/print-agents/{id}/rotate-key', [ApiController::class, 'rootRotatePrintAgentKey'])->name('api.root.print-agents.rotate');

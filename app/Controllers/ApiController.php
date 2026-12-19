@@ -399,6 +399,8 @@ class ApiController
             $store = [
                 'establishmentName' => (string) ($settings['establishmentName'] ?? 'MGZ'),
                 'logoUrl' => (string) ($settings['logoUrl'] ?? '/assets/images/logo-mgz.svg'),
+                'totemWelcomePhrase' => (string) ($settings['totemWelcomePhrase'] ?? 'Monte seu pedido do seu jeito em poucos toques!'),
+                'totemLogoSizePx' => max(64, min(280, (int) ($settings['totemLogoSizePx'] ?? 120))),
                 'cpfEnabled' => (bool) ($settings['cpfEnabled'] ?? true),
                 'inactivityTimeoutSeconds' => (int) ($settings['inactivityTimeoutSeconds'] ?? 60),
                 'inactivityCountdownSeconds' => (int) ($settings['inactivityCountdownSeconds'] ?? 15),
@@ -410,6 +412,8 @@ class ApiController
         $this->json([
             'establishmentName' => (string) ($store['establishmentName'] ?? 'MGZ'),
             'logoUrl' => (string) ($store['logoUrl'] ?? '/assets/images/logo-mgz.svg'),
+            'totemWelcomePhrase' => (string) ($store['totemWelcomePhrase'] ?? 'Monte seu pedido do seu jeito em poucos toques!'),
+            'totemLogoSizePx' => max(64, min(280, (int) ($store['totemLogoSizePx'] ?? 120))),
         ]);
     }
 
@@ -593,6 +597,8 @@ class ApiController
             $store = [
                 'establishmentName' => $settings['establishmentName'] ?? 'MGZ',
                 'logoUrl' => $settings['logoUrl'] ?? '/assets/images/logo-mgz.svg',
+                'totemWelcomePhrase' => (string) ($settings['totemWelcomePhrase'] ?? 'Monte seu pedido do seu jeito em poucos toques!'),
+                'totemLogoSizePx' => max(64, min(280, (int) ($settings['totemLogoSizePx'] ?? 120))),
                 'cpfEnabled' => (bool) ($settings['cpfEnabled'] ?? true),
                 'inactivityTimeoutSeconds' => (int) ($settings['inactivityTimeoutSeconds'] ?? 60),
                 'inactivityCountdownSeconds' => (int) ($settings['inactivityCountdownSeconds'] ?? 15),
@@ -1311,6 +1317,8 @@ class ApiController
 
         $this->json([
             'kitchenOutputMode' => $settings['kitchenOutputMode'] ?? 'Híbrido',
+            'alertSoundUrl' => (string) ($settings['alertSoundUrl'] ?? ''),
+            'kdsAlertSoundEnabled' => (bool) ($settings['kdsAlertSoundEnabled'] ?? true),
             'activeQueue' => $preparing,
             'recentHistory' => $recentReady,
         ]);
@@ -1417,6 +1425,7 @@ class ApiController
         $this->json([
             'establishmentName' => $settings['establishmentName'] ?? 'MGZ',
             'logoUrl' => $settings['logoUrl'] ?? '/assets/images/logo-mgz.svg',
+            'alertSoundUrl' => (string) ($settings['alertSoundUrl'] ?? ''),
             'lastCalled' => $ready[0] ?? null,
             'ready' => $ready,
             'preparing' => $preparing,
@@ -3163,20 +3172,39 @@ class ApiController
         }
 
         $maxImageKb = max(10, min(40960, (int) ($body['maxProductImageSizeKb'] ?? 2048)));
+        $maxAudioKb = max(100, min(40960, (int) ($body['maxAlertAudioSizeKb'] ?? 2048)));
+        $totemLogoSizePx = max(64, min(280, (int) ($body['totemLogoSizePx'] ?? 120)));
+        $defaultPhrase = 'Monte seu pedido do seu jeito em poucos toques!';
+        $totemWelcomePhraseRaw = trim((string) ($body['totemWelcomePhrase'] ?? $defaultPhrase));
+        if (mb_strlen($totemWelcomePhraseRaw) > 160) {
+            $this->json(['error' => 'A frase inicial do totem deve ter no máximo 160 caracteres.'], 422);
+            return;
+        }
+        $totemWelcomePhrase = $totemWelcomePhraseRaw !== '' ? $totemWelcomePhraseRaw : $defaultPhrase;
+        $kdsAlertSoundEnabled = array_key_exists('kdsAlertSoundEnabled', $body)
+            ? (bool) $body['kdsAlertSoundEnabled']
+            : true;
         $logoUrl = trim((string) ($body['logoUrl'] ?? ''));
 
         $update = [
             'establishmentName' => trim((string) ($body['establishmentName'] ?? 'MGZ')) ?: 'MGZ',
+            'totemWelcomePhrase' => $totemWelcomePhrase,
+            'totemLogoSizePx' => $totemLogoSizePx,
             'kitchenOutputMode' => $kitchenMode,
             'cpfEnabled' => (bool) ($body['cpfEnabled'] ?? true),
             'inactivityTimeoutSeconds' => max(15, (int) ($body['inactivityTimeoutSeconds'] ?? 60)),
             'panelReadyDisplayMinutes' => max(1, (int) ($body['panelReadyDisplayMinutes'] ?? 5)),
             'maxProductImageSizeKb' => $maxImageKb,
+            'maxAlertAudioSizeKb' => $maxAudioKb,
+            'kdsAlertSoundEnabled' => $kdsAlertSoundEnabled,
             'updatedByUserId' => new ObjectId($actor['id']),
             'updatedAt' => new UTCDateTime(),
         ];
         if ($logoUrl !== '') {
-            $update['logoUrl'] = $logoUrl;
+            $update['logoUrl'] = $this->sanitizeAssetUrl($logoUrl) ?: '/assets/images/logo-mgz.svg';
+        }
+        if (array_key_exists('alertSoundUrl', $body)) {
+            $update['alertSoundUrl'] = $this->sanitizeAssetUrl((string) $body['alertSoundUrl']);
         }
 
         $settings = MongoConnection::findOne('SystemSettings');
@@ -3189,6 +3217,7 @@ class ApiController
             MongoConnection::insertMany('SystemSettings', [array_merge([
                 '_id' => $newSettingsId,
                 'logoUrl' => '/assets/images/logo-mgz.svg',
+                'alertSoundUrl' => '',
                 'inactivityCountdownSeconds' => 15,
                 'paymentGateway' => [
                     'environment' => 'homologacao',
@@ -3204,15 +3233,21 @@ class ApiController
             ], $update)]);
         }
 
-        $finalLogoUrl = $logoUrl !== '' ? $logoUrl : (string) ($settings['logoUrl'] ?? '/assets/images/logo-mgz.svg');
+        $finalLogoUrl = $logoUrl !== '' ? $update['logoUrl'] : (string) ($settings['logoUrl'] ?? '/assets/images/logo-mgz.svg');
         $update['logoUrl'] = $finalLogoUrl;
+        $update['alertSoundUrl'] = array_key_exists('alertSoundUrl', $update)
+            ? $update['alertSoundUrl']
+            : (string) ($settings['alertSoundUrl'] ?? '');
 
         RedisConnection::deleteByPrefix('catalog:store:');
         $this->logAudit('audit', 'INFO', 'ROOT_SETTINGS_UPDATED', $actor, 'SystemSettings', $settingsId, [
             'establishmentName' => $update['establishmentName'],
+            'totemLogoSizePx' => $totemLogoSizePx,
             'kitchenOutputMode' => $kitchenMode,
             'cpfEnabled' => $update['cpfEnabled'],
             'maxProductImageSizeKb' => $maxImageKb,
+            'maxAlertAudioSizeKb' => $maxAudioKb,
+            'kdsAlertSoundEnabled' => $kdsAlertSoundEnabled,
         ]);
 
         $this->json(['ok' => true, 'settings' => $update]);
@@ -3346,6 +3381,199 @@ class ApiController
             'logoUrl' => $logoUrl,
             'establishmentName' => (string) ($settings['establishmentName'] ?? 'MGZ'),
         ], 201);
+    }
+
+    private function getMaxAlertAudioSizeKb(): int
+    {
+        $settings = MongoConnection::findOne('SystemSettings');
+        $kb = (int) ($settings['maxAlertAudioSizeKb'] ?? 2048);
+        return max(100, min(40960, $kb));
+    }
+
+    /**
+     * RF37 / RN16: Upload de áudio personalizado de alerta sonoro respeitando limite configurado pelo Root.
+     */
+    public function rootUploadAlertAudio(Request $request): void
+    {
+        $actor = $this->requireRoles(['root']);
+        if ($actor === null) {
+            return;
+        }
+
+        $maxKb = $this->getMaxAlertAudioSizeKb();
+        $maxBytes = $maxKb * 1024;
+        $maxLabel = $this->formatSizeKb($maxKb);
+
+        if (!isset($_FILES['audio']) || !is_array($_FILES['audio'])) {
+            $this->json(['error' => 'Nenhum arquivo de áudio enviado.'], 400);
+            return;
+        }
+
+        $file = $_FILES['audio'];
+        $errCode = (int) ($file['error'] ?? UPLOAD_ERR_NO_FILE);
+        if ($errCode === UPLOAD_ERR_INI_SIZE || $errCode === UPLOAD_ERR_FORM_SIZE) {
+            $this->json(['error' => "O arquivo de áudio excede o tamanho máximo permitido de {$maxLabel}."], 422);
+            return;
+        }
+        if ($errCode !== UPLOAD_ERR_OK) {
+            $this->json(['error' => 'Falha ao receber o arquivo de áudio.'], 400);
+            return;
+        }
+
+        $size = (int) ($file['size'] ?? 0);
+        if ($size <= 0 || $size > $maxBytes) {
+            $this->json(['error' => "O arquivo de áudio deve ter entre 1 byte e {$maxLabel}."], 422);
+            return;
+        }
+
+        $tmpPath = (string) ($file['tmp_name'] ?? '');
+        if ($tmpPath === '' || !is_uploaded_file($tmpPath)) {
+            $this->json(['error' => 'Arquivo de upload inválido.'], 400);
+            return;
+        }
+
+        $finfo = finfo_open(FILEINFO_MIME_TYPE);
+        $mime = $finfo !== false ? (string) finfo_file($finfo, $tmpPath) : '';
+        if ($finfo !== false) {
+            finfo_close($finfo);
+        }
+
+        $mimeToExt = [
+            'audio/mpeg' => 'mp3',
+            'audio/mp3' => 'mp3',
+            'audio/wav' => 'wav',
+            'audio/x-wav' => 'wav',
+            'audio/vnd.wave' => 'wav',
+            'audio/ogg' => 'ogg',
+            'application/ogg' => 'ogg',
+            'audio/opus' => 'ogg',
+        ];
+
+        $ext = $mimeToExt[$mime] ?? null;
+        if ($ext === null && $mime === 'application/octet-stream') {
+            $head = @file_get_contents($tmpPath, false, null, 0, 4);
+            $origExt = strtolower(pathinfo((string) ($file['name'] ?? ''), PATHINFO_EXTENSION));
+            if (
+                is_string($head)
+                && strlen($head) >= 3
+                && $origExt === 'mp3'
+                && (str_starts_with($head, 'ID3') || (ord($head[0]) === 0xFF && (ord($head[1]) & 0xE0) === 0xE0))
+            ) {
+                $ext = 'mp3';
+            }
+        }
+
+        if ($ext === null) {
+            $this->json(['error' => 'Formato de áudio não suportado. Envie um arquivo MP3, WAV ou OGG.'], 422);
+            return;
+        }
+
+        $uploadDir = __DIR__ . '/../../public/assets/uploads/audio';
+        if (!is_dir($uploadDir) && !@mkdir($uploadDir, 0775, true)) {
+            $this->json(['error' => 'Não foi possível criar o diretório de uploads de áudio.'], 500);
+            return;
+        }
+
+        $filename = 'alert_' . date('Ymd_His') . '_' . bin2hex(random_bytes(5)) . '.' . $ext;
+        $destPath = $uploadDir . '/' . $filename;
+        if (!move_uploaded_file($tmpPath, $destPath)) {
+            $this->json(['error' => 'Não foi possível salvar o arquivo de áudio no servidor.'], 500);
+            return;
+        }
+
+        $alertSoundUrl = '/assets/uploads/audio/' . $filename;
+        $settings = MongoConnection::findOne('SystemSettings');
+        $settingsId = $settings['_id'] ?? null;
+        if ($settings !== null) {
+            MongoConnection::updateOne(
+                'SystemSettings',
+                ['_id' => new ObjectId($settings['_id'])],
+                [
+                    '$set' => [
+                        'alertSoundUrl' => $alertSoundUrl,
+                        'updatedByUserId' => new ObjectId($actor['id']),
+                        'updatedAt' => new UTCDateTime(),
+                    ],
+                ]
+            );
+        } else {
+            $newSettingsId = new ObjectId();
+            $settingsId = (string) $newSettingsId;
+            MongoConnection::insertMany('SystemSettings', [[
+                '_id' => $newSettingsId,
+                'establishmentName' => 'MGZ',
+                'logoUrl' => '/assets/images/logo-mgz.svg',
+                'totemWelcomePhrase' => 'Monte seu pedido do seu jeito em poucos toques!',
+                'totemLogoSizePx' => 120,
+                'alertSoundUrl' => $alertSoundUrl,
+                'maxAlertAudioSizeKb' => $maxKb,
+                'kdsAlertSoundEnabled' => true,
+                'inactivityTimeoutSeconds' => 60,
+                'inactivityCountdownSeconds' => 15,
+                'panelReadyDisplayMinutes' => 5,
+                'maxProductImageSizeKb' => 2048,
+                'cpfEnabled' => true,
+                'kitchenOutputMode' => 'Tela da Cozinha (KDS)',
+                'paymentGateway' => [
+                    'environment' => 'homologacao',
+                    'apiEndpoint' => '',
+                    'encryptedCredentials' => '',
+                    'enabledMethods' => ['PIX', 'Cartão de Crédito', 'Cartão de Débito', 'Dinheiro'],
+                ],
+                'printRouting' => [
+                    'customerCoupon' => null,
+                    'kitchenTicket' => null,
+                    'cashierReprint' => null,
+                ],
+                'updatedByUserId' => new ObjectId($actor['id']),
+                'updatedAt' => new UTCDateTime(),
+            ]]);
+        }
+
+        RedisConnection::deleteByPrefix('catalog:store:');
+        $this->logAudit('audit', 'INFO', 'ALERT_AUDIO_UPDATED', $actor, 'SystemSettings', $settingsId, [
+            'alertSoundUrl' => $alertSoundUrl,
+            'sizeBytes' => $size,
+            'mime' => $mime,
+        ]);
+
+        $this->json([
+            'ok' => true,
+            'alertSoundUrl' => $alertSoundUrl,
+            'sizeBytes' => $size,
+            'maxAudioSizeKb' => $maxKb,
+            'maxAudioSizeLabel' => $maxLabel,
+        ], 201);
+    }
+
+    /**
+     * RF37 / RN16: Restaura o alerta sonoro para o sinal padrão embutido.
+     */
+    public function rootResetAlertAudio(Request $request): void
+    {
+        $actor = $this->requireRoles(['root']);
+        if ($actor === null) {
+            return;
+        }
+
+        $settings = MongoConnection::findOne('SystemSettings');
+        if ($settings !== null) {
+            MongoConnection::updateOne(
+                'SystemSettings',
+                ['_id' => new ObjectId($settings['_id'])],
+                [
+                    '$set' => [
+                        'alertSoundUrl' => '',
+                        'updatedByUserId' => new ObjectId($actor['id']),
+                        'updatedAt' => new UTCDateTime(),
+                    ],
+                ]
+            );
+        }
+
+        RedisConnection::deleteByPrefix('catalog:store:');
+        $this->logAudit('audit', 'INFO', 'ALERT_AUDIO_RESTORED', $actor, 'SystemSettings', $settings['_id'] ?? null);
+        $this->json(['ok' => true, 'alertSoundUrl' => '']);
     }
 
     /**

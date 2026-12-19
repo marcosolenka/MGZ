@@ -1,5 +1,6 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import TerminalActivationView from './TerminalActivationView.jsx';
+import { playAlertSound, unlockAudio } from '../utils/alertSound.js';
 
 const formatBRL = (v) =>
   new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(Number(v || 0));
@@ -2581,6 +2582,9 @@ export function RootView({ user, branding, onBrandingUpdated, onUserUpdated, onN
   const [savedMsg, setSavedMsg] = useState('');
   const [logoError, setLogoError] = useState('');
   const [uploadingLogo, setUploadingLogo] = useState(false);
+  const [audioError, setAudioError] = useState('');
+  const [uploadingAudio, setUploadingAudio] = useState(false);
+  const [testingAudio, setTestingAudio] = useState(false);
   const [error, setError] = useState('');
 
   // Sub-aba do Módulo Root: settings | printing | logs
@@ -2645,9 +2649,18 @@ export function RootView({ user, branding, onBrandingUpdated, onUserUpdated, onN
     if (d.settings) {
       const kb = Number(d.settings.maxProductImageSizeKb || 2048);
       const isMb = kb >= 1024 && kb % 1024 === 0;
+      const audioKb = Number(d.settings.maxAlertAudioSizeKb || 2048);
+      const isAudioMb = audioKb >= 1024 && audioKb % 1024 === 0;
       setForm({
-        establishmentName: d.settings.establishmentName,
+        establishmentName: d.settings.establishmentName || 'MGZ',
         logoUrl: d.settings.logoUrl || '/assets/images/logo-mgz.svg',
+        totemWelcomePhrase:
+          d.settings.totemWelcomePhrase || 'Monte seu pedido do seu jeito em poucos toques!',
+        totemLogoSizePx: Number(d.settings.totemLogoSizePx || 120),
+        alertSoundUrl: d.settings.alertSoundUrl || '',
+        maxAudioValue: isAudioMb ? audioKb / 1024 : audioKb,
+        maxAudioUnit: isAudioMb ? 'MB' : 'KB',
+        kdsAlertSoundEnabled: d.settings.kdsAlertSoundEnabled !== false,
         kitchenOutputMode: d.settings.kitchenOutputMode,
         cpfEnabled: Boolean(d.settings.cpfEnabled),
         inactivityTimeoutSeconds: d.settings.inactivityTimeoutSeconds,
@@ -3029,6 +3042,105 @@ export function RootView({ user, branding, onBrandingUpdated, onUserUpdated, onN
     }
   };
 
+  const computeMaxAlertAudioSizeKb = (f) => {
+    const raw =
+      f.maxAudioUnit === 'MB'
+        ? Math.round(Number(f.maxAudioValue || 2) * 1024)
+        : Math.round(Number(f.maxAudioValue || 500));
+    return Math.max(100, Math.min(40960, raw));
+  };
+
+  const formatKbLabel = (kb) => (kb >= 1024 && kb % 1024 === 0 ? `${kb / 1024} MB` : `${kb} KB`);
+
+  const handleAlertAudioUpload = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !form) return;
+
+    setAudioError('');
+    setSavedMsg('');
+
+    const limitKb = computeMaxAlertAudioSizeKb(form);
+    const limitLabel = formatKbLabel(limitKb);
+    if (file.size > limitKb * 1024) {
+      setAudioError(`O arquivo de áudio excede o limite configurado de ${limitLabel}.`);
+      return;
+    }
+
+    setUploadingAudio(true);
+    try {
+      // Garante que o limite configurado no formulário já esteja salvo no servidor antes do upload
+      const serverLimitKb = Number(diag?.settings?.maxAlertAudioSizeKb || 2048);
+      if (limitKb !== serverLimitKb) {
+        const maxProductImageSizeKb =
+          form.maxImageUnit === 'MB'
+            ? Math.round(Number(form.maxImageValue || 2) * 1024)
+            : Math.round(Number(form.maxImageValue || 500));
+        await fetch('/api/root/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            establishmentName: form.establishmentName,
+            logoUrl: form.logoUrl,
+            totemWelcomePhrase: form.totemWelcomePhrase,
+            totemLogoSizePx: Number(form.totemLogoSizePx || 120),
+            kitchenOutputMode: form.kitchenOutputMode,
+            cpfEnabled: form.cpfEnabled,
+            inactivityTimeoutSeconds: form.inactivityTimeoutSeconds,
+            panelReadyDisplayMinutes: form.panelReadyDisplayMinutes,
+            maxProductImageSizeKb,
+            maxAlertAudioSizeKb: limitKb,
+            kdsAlertSoundEnabled: Boolean(form.kdsAlertSoundEnabled),
+          }),
+        });
+      }
+
+      const fd = new FormData();
+      fd.append('audio', file);
+      const res = await fetch('/api/root/upload-alert-audio', {
+        method: 'POST',
+        body: fd,
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setAudioError(data.error || 'Falha ao enviar o arquivo de áudio.');
+        return;
+      }
+      setForm((prev) => (prev ? { ...prev, alertSoundUrl: data.alertSoundUrl } : prev));
+      setSavedMsg('Áudio personalizado de alerta atualizado com sucesso!');
+      loadRoot();
+    } catch {
+      setAudioError('Erro de conexão ao enviar o arquivo de áudio.');
+    } finally {
+      setUploadingAudio(false);
+    }
+  };
+
+  const handleRestoreDefaultAudio = async () => {
+    setAudioError('');
+    setSavedMsg('');
+    const res = await fetch('/api/root/reset-alert-audio', { method: 'POST' });
+    if (res.ok) {
+      setForm((prev) => (prev ? { ...prev, alertSoundUrl: '' } : prev));
+      setSavedMsg('Alerta sonoro restaurado para o sinal padrão embutido!');
+      loadRoot();
+    }
+  };
+
+  const handleTestAlertAudio = async () => {
+    setAudioError('');
+    setTestingAudio(true);
+    try {
+      await unlockAudio();
+      const result = await playAlertSound(form?.alertSoundUrl || '');
+      if (!result.ok) {
+        setAudioError('O navegador bloqueou a reprodução do áudio. Verifique as permissões de som da aba.');
+      }
+    } finally {
+      setTestingAudio(false);
+    }
+  };
+
   const handleRestoreDefaultLogo = async () => {
     if (!form) return;
     setLogoError('');
@@ -3038,6 +3150,7 @@ export function RootView({ user, branding, onBrandingUpdated, onUserUpdated, onN
       form.maxImageUnit === 'MB'
         ? Math.round(Number(form.maxImageValue || 2) * 1024)
         : Math.round(Number(form.maxImageValue || 500));
+    const maxAlertAudioSizeKb = computeMaxAlertAudioSizeKb(form);
 
     const res = await fetch('/api/root/settings', {
       method: 'POST',
@@ -3045,11 +3158,15 @@ export function RootView({ user, branding, onBrandingUpdated, onUserUpdated, onN
       body: JSON.stringify({
         establishmentName: form.establishmentName,
         logoUrl: defaultLogo,
+        totemWelcomePhrase: form.totemWelcomePhrase,
+        totemLogoSizePx: Number(form.totemLogoSizePx || 120),
         kitchenOutputMode: form.kitchenOutputMode,
         cpfEnabled: form.cpfEnabled,
         inactivityTimeoutSeconds: form.inactivityTimeoutSeconds,
         panelReadyDisplayMinutes: form.panelReadyDisplayMinutes,
         maxProductImageSizeKb,
+        maxAlertAudioSizeKb,
+        kdsAlertSoundEnabled: Boolean(form.kdsAlertSoundEnabled),
       }),
     });
     if (res.ok) {
@@ -3066,10 +3183,12 @@ export function RootView({ user, branding, onBrandingUpdated, onUserUpdated, onN
     e.preventDefault();
     setSavedMsg('');
     setLogoError('');
+    setAudioError('');
     const maxProductImageSizeKb =
       form.maxImageUnit === 'MB'
         ? Math.round(Number(form.maxImageValue || 2) * 1024)
         : Math.round(Number(form.maxImageValue || 500));
+    const maxAlertAudioSizeKb = computeMaxAlertAudioSizeKb(form);
 
     const res = await fetch('/api/root/settings', {
       method: 'POST',
@@ -3077,23 +3196,32 @@ export function RootView({ user, branding, onBrandingUpdated, onUserUpdated, onN
       body: JSON.stringify({
         establishmentName: form.establishmentName,
         logoUrl: form.logoUrl,
+        totemWelcomePhrase: form.totemWelcomePhrase,
+        totemLogoSizePx: Math.max(64, Math.min(280, Number(form.totemLogoSizePx || 120))),
         kitchenOutputMode: form.kitchenOutputMode,
         cpfEnabled: form.cpfEnabled,
         inactivityTimeoutSeconds: form.inactivityTimeoutSeconds,
         panelReadyDisplayMinutes: form.panelReadyDisplayMinutes,
         maxProductImageSizeKb,
+        maxAlertAudioSizeKb,
+        kdsAlertSoundEnabled: Boolean(form.kdsAlertSoundEnabled),
       }),
     });
-    if (res.ok) {
-      if (onBrandingUpdated) {
-        onBrandingUpdated({
-          establishmentName: form.establishmentName,
-          logoUrl: form.logoUrl,
-        });
-      }
-      setSavedMsg('Configurações salvas com sucesso!');
-      loadRoot();
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setLogoError(data.error || 'Erro ao salvar parâmetros.');
+      return;
     }
+    if (onBrandingUpdated) {
+      onBrandingUpdated({
+        establishmentName: data.settings?.establishmentName || form.establishmentName,
+        logoUrl: data.settings?.logoUrl || form.logoUrl,
+        totemWelcomePhrase: data.settings?.totemWelcomePhrase || form.totemWelcomePhrase,
+        totemLogoSizePx: data.settings?.totemLogoSizePx || Number(form.totemLogoSizePx || 120),
+      });
+    }
+    setSavedMsg('Configurações salvas com sucesso!');
+    loadRoot();
   };
 
   if (error) {
@@ -3223,6 +3351,146 @@ export function RootView({ user, branding, onBrandingUpdated, onUserUpdated, onN
                   value={form.establishmentName}
                   onChange={(e) => setForm({ ...form, establishmentName: e.target.value })}
                 />
+              </label>
+
+              <label>
+                Frase Inicial do Totem ({(form.totemWelcomePhrase || '').length}/160)
+                <input
+                  type="text"
+                  maxLength={160}
+                  value={form.totemWelcomePhrase || ''}
+                  onChange={(e) => setForm({ ...form, totemWelcomePhrase: e.target.value })}
+                  placeholder="Monte seu pedido do seu jeito em poucos toques!"
+                />
+              </label>
+
+              <div className="root-size-group">
+                <span className="upload-field-label">
+                  Tamanho da Logo na Tela Inicial do Totem ({form.totemLogoSizePx || 120} px — faixa: 64 a 280 px)
+                </span>
+                <div className="root-size-inputs">
+                  <input
+                    type="number"
+                    min="64"
+                    max="280"
+                    value={form.totemLogoSizePx ?? 120}
+                    onChange={(e) => setForm({ ...form, totemLogoSizePx: Number(e.target.value) })}
+                  />
+                  <span className="hint-text" style={{ alignSelf: 'center' }}>
+                    px
+                  </span>
+                </div>
+                <div className="root-size-presets">
+                  {[
+                    { label: 'Pequena (88 px)', val: 88 },
+                    { label: 'Média (120 px)', val: 120 },
+                    { label: 'Grande (180 px)', val: 180 },
+                    { label: 'Extra (240 px)', val: 240 },
+                  ].map((p) => (
+                    <button
+                      type="button"
+                      key={p.val}
+                      className={`filter-chip ${Number(form.totemLogoSizePx) === p.val ? 'active' : ''}`}
+                      onClick={() => setForm({ ...form, totemLogoSizePx: p.val })}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="upload-field-group">
+                <span className="upload-field-label">Áudio Personalizado de Alerta Sonoro (Painel de Senhas / KDS)</span>
+                <div className="upload-box">
+                  <div className="upload-controls">
+                    <div className="audio-status-row">
+                      <span className={`log-level ${form.alertSoundUrl ? 'level-info' : 'level-warn'}`}>
+                        {form.alertSoundUrl ? 'PERSONALIZADO' : 'SOM PADRÃO'}
+                      </span>
+                      <span className="hint-text">
+                        {form.alertSoundUrl ? form.alertSoundUrl.split('/').pop() : 'Sinal sonoro padrão embutido'}
+                      </span>
+                    </div>
+                    <div className="co-actions wrap">
+                      <label className="upload-btn-label">
+                        <input
+                          type="file"
+                          accept="audio/mpeg,audio/mp3,audio/wav,audio/x-wav,audio/ogg,.mp3,.wav,.ogg"
+                          onChange={handleAlertAudioUpload}
+                          disabled={uploadingAudio}
+                        />
+                        {uploadingAudio ? 'Enviando áudio...' : 'Enviar áudio personalizado'}
+                      </label>
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        disabled={testingAudio}
+                        onClick={handleTestAlertAudio}
+                      >
+                        {testingAudio ? 'Reproduzindo...' : '🔊 Testar Áudio'}
+                      </button>
+                      {form.alertSoundUrl && (
+                        <button type="button" className="btn-ghost" onClick={handleRestoreDefaultAudio}>
+                          Restaurar som padrão
+                        </button>
+                      )}
+                    </div>
+                    <span className="upload-formats-hint">
+                      Formatos aceitos: MP3, WAV ou OGG (limite atual: <strong>{formatKbLabel(computeMaxAlertAudioSizeKb(form))}</strong>). Em caso de falha, reproduz automaticamente o som padrão (RN16).
+                    </span>
+                  </div>
+                </div>
+                {audioError && <div className="form-error">{audioError}</div>}
+              </div>
+
+              <div className="root-size-group">
+                <span className="upload-field-label">Tamanho Máximo de Upload de Áudio de Alerta</span>
+                <div className="root-size-inputs">
+                  <input
+                    type="number"
+                    min={form.maxAudioUnit === 'MB' ? 1 : 100}
+                    max={form.maxAudioUnit === 'MB' ? 40 : 40960}
+                    value={form.maxAudioValue ?? 2}
+                    onChange={(e) => setForm({ ...form, maxAudioValue: Number(e.target.value) })}
+                  />
+                  <select
+                    value={form.maxAudioUnit || 'MB'}
+                    onChange={(e) => setForm({ ...form, maxAudioUnit: e.target.value })}
+                  >
+                    <option value="KB">KB</option>
+                    <option value="MB">MB</option>
+                  </select>
+                </div>
+                <div className="root-size-presets">
+                  {[
+                    { label: '500 KB', val: 500, unit: 'KB' },
+                    { label: '1 MB', val: 1, unit: 'MB' },
+                    { label: '2 MB', val: 2, unit: 'MB' },
+                    { label: '5 MB', val: 5, unit: 'MB' },
+                    { label: '10 MB', val: 10, unit: 'MB' },
+                    { label: '20 MB', val: 20, unit: 'MB' },
+                  ].map((p) => (
+                    <button
+                      type="button"
+                      key={p.label}
+                      className={`filter-chip ${
+                        form.maxAudioValue === p.val && form.maxAudioUnit === p.unit ? 'active' : ''
+                      }`}
+                      onClick={() => setForm({ ...form, maxAudioValue: p.val, maxAudioUnit: p.unit })}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={form.kdsAlertSoundEnabled !== false}
+                  onChange={(e) => setForm({ ...form, kdsAlertSoundEnabled: e.target.checked })}
+                />
+                Reproduzir alerta sonoro na Tela da Cozinha (KDS) ao receber novos pedidos
               </label>
               <label>
                 Modo de Operação da Cozinha
@@ -4036,27 +4304,60 @@ export function RootView({ user, branding, onBrandingUpdated, onUserUpdated, onN
   );
 }
 
-// ==================== TELA DA COZINHA — KDS (RF37-RF39, RF41, RNF09) ====================
+// ==================== TELA DA COZINHA — KDS (RF38-RF40, RF42, RNF09) ====================
 export function KdsView({ branding, onNavigate }) {
   const [terminalAuth, setTerminalAuth] = useState('checking'); // checking | authorized | unauthorized
   const [terminalAuthError, setTerminalAuthError] = useState('');
-  const [kds, setKds] = useState({ kitchenOutputMode: 'Híbrido', activeQueue: [], recentHistory: [] });
+  const [kds, setKds] = useState({
+    kitchenOutputMode: 'Híbrido',
+    alertSoundUrl: '',
+    kdsAlertSoundEnabled: true,
+    activeQueue: [],
+    recentHistory: [],
+  });
+  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [audioBlocked, setAudioBlocked] = useState(false);
+  const knownQueueIdsRef = useRef(null);
 
   const loadKds = useCallback(async () => {
     const res = await fetch('/api/kds');
     if (res.status === 401 || res.status === 403) {
       const errData = await res.json().catch(() => ({}));
-      setKds({ kitchenOutputMode: 'Híbrido', activeQueue: [], recentHistory: [] });
+      setKds({
+        kitchenOutputMode: 'Híbrido',
+        alertSoundUrl: '',
+        kdsAlertSoundEnabled: true,
+        activeQueue: [],
+        recentHistory: [],
+      });
+      knownQueueIdsRef.current = null;
       setTerminalAuthError(errData?.error || '');
       setTerminalAuth('unauthorized');
       return;
     }
     if (res.ok) {
+      const data = await res.json();
       setTerminalAuth('authorized');
       setTerminalAuthError('');
-      setKds(await res.json());
+      setKds(data);
+
+      const currentIds = new Set((data.activeQueue || []).map((o) => o._id));
+      if (knownQueueIdsRef.current !== null) {
+        let hasNewOrder = false;
+        for (const id of currentIds) {
+          if (!knownQueueIdsRef.current.has(id)) {
+            hasNewOrder = true;
+            break;
+          }
+        }
+        if (hasNewOrder && soundEnabled && data.kdsAlertSoundEnabled !== false) {
+          const playRes = await playAlertSound(data.alertSoundUrl || '');
+          setAudioBlocked(Boolean(playRes.blocked));
+        }
+      }
+      knownQueueIdsRef.current = currentIds;
     }
-  }, []);
+  }, [soundEnabled]);
 
   useEffect(() => {
     loadKds();
@@ -4067,6 +4368,18 @@ export function KdsView({ branding, onNavigate }) {
     const id = setInterval(loadKds, 5000);
     return () => clearInterval(id);
   }, [terminalAuth, loadKds]);
+
+  const handleToggleKdsSound = async () => {
+    const next = !soundEnabled;
+    setSoundEnabled(next);
+    if (next) {
+      await unlockAudio();
+      const res = await playAlertSound(kds.alertSoundUrl || '');
+      setAudioBlocked(Boolean(res.blocked));
+    } else {
+      setAudioBlocked(false);
+    }
+  };
 
   const markReady = async (id) => {
     const res = await fetch(`/api/kds/${id}/ready`, { method: 'POST' });
@@ -4117,9 +4430,20 @@ export function KdsView({ branding, onNavigate }) {
           <h1>Cozinha — Fila de Preparo</h1>
           <span>Pedidos em preparo por ordem de chegada</span>
         </div>
-        <button className="btn-ghost-dark" onClick={() => onNavigate('/')}>
-          ← Totem
-        </button>
+        <div className="topbar-actions">
+          {kds.kdsAlertSoundEnabled !== false && (
+            <button
+              type="button"
+              className={`btn-ghost-dark ${audioBlocked ? 'sound-warn' : ''}`}
+              onClick={handleToggleKdsSound}
+            >
+              {audioBlocked ? '🔇 Clique para ativar som' : soundEnabled ? '🔊 Som Ativo' : '🔇 Som Mudo'}
+            </button>
+          )}
+          <button className="btn-ghost-dark" onClick={() => onNavigate('/')}>
+            ← Totem
+          </button>
+        </div>
       </header>
 
       <div className="kds-grid">
@@ -4171,27 +4495,42 @@ export function KdsView({ branding, onNavigate }) {
   );
 }
 
-// ==================== PAINEL DE SENHAS — TV SALÃO (RF28, RF29, RF41, RNF06) ====================
+// ==================== PAINEL DE SENHAS — TV SALÃO (RF28, RF29, RF37, RF42, RNF06, RN16) ====================
 export function PanelView({ branding, onNavigate }) {
   const [terminalAuth, setTerminalAuth] = useState('checking'); // checking | authorized | unauthorized
   const [terminalAuthError, setTerminalAuthError] = useState('');
   const [panel, setPanel] = useState(null);
+  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [audioBlocked, setAudioBlocked] = useState(false);
+  const lastCallSigRef = useRef(null);
 
   const loadPanel = useCallback(async () => {
     const res = await fetch('/api/panel');
     if (res.status === 401 || res.status === 403) {
       const errData = await res.json().catch(() => ({}));
       setPanel(null);
+      lastCallSigRef.current = null;
       setTerminalAuthError(errData?.error || '');
       setTerminalAuth('unauthorized');
       return;
     }
     if (res.ok) {
+      const data = await res.json();
       setTerminalAuth('authorized');
       setTerminalAuthError('');
-      setPanel(await res.json());
+      setPanel(data);
+
+      const lc = data.lastCalled;
+      const callSig = lc ? `${lc._id}:${lc.lastCalledAt || lc.readyAt || ''}` : '';
+      if (lastCallSigRef.current !== null && callSig !== '' && callSig !== lastCallSigRef.current) {
+        if (soundEnabled) {
+          const playRes = await playAlertSound(data.alertSoundUrl || '');
+          setAudioBlocked(Boolean(playRes.blocked));
+        }
+      }
+      lastCallSigRef.current = callSig;
     }
-  }, []);
+  }, [soundEnabled]);
 
   useEffect(() => {
     loadPanel();
@@ -4202,6 +4541,18 @@ export function PanelView({ branding, onNavigate }) {
     const id = setInterval(loadPanel, 5000);
     return () => clearInterval(id);
   }, [terminalAuth, loadPanel]);
+
+  const handleTogglePanelSound = async () => {
+    const next = !soundEnabled;
+    setSoundEnabled(next);
+    if (next) {
+      await unlockAudio();
+      const res = await playAlertSound(panel?.alertSoundUrl || '');
+      setAudioBlocked(Boolean(res.blocked));
+    } else {
+      setAudioBlocked(false);
+    }
+  };
 
   if (terminalAuth === 'checking') {
     return <div className="auth-page">Verificando autorização do Painel de Senhas...</div>;
@@ -4230,9 +4581,18 @@ export function PanelView({ branding, onNavigate }) {
           <img src={panel?.logoUrl || '/assets/images/logo-mgz.svg'} alt="MGZ" />
           <h1>{panel?.establishmentName || 'MGZ'}</h1>
         </div>
-        <button className="btn-ghost-dark" onClick={() => onNavigate('/')}>
-          ← Totem
-        </button>
+        <div className="topbar-actions">
+          <button
+            type="button"
+            className={`btn-ghost-dark ${audioBlocked ? 'sound-warn' : ''}`}
+            onClick={handleTogglePanelSound}
+          >
+            {audioBlocked ? '🔇 Clique para ativar som' : soundEnabled ? '🔊 Som Ativo' : '🔇 Som Mudo'}
+          </button>
+          <button className="btn-ghost-dark" onClick={() => onNavigate('/')}>
+            ← Totem
+          </button>
+        </div>
       </header>
 
       <div className="panel-columns">
