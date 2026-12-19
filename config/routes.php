@@ -43,7 +43,7 @@ Route::post('/api/kds/{id}/reopen', [ApiController::class, 'kdsReopen'])->name('
 // Módulo Painel de Senhas (RF28, RF29)
 Route::get('/api/panel', [ApiController::class, 'panel'])->name('api.panel');
 
-// Módulo Administrativo — Protegido: admin, root (RF13-RF17, RF20, RF21)
+// Módulo Administrativo — Protegido: admin, root (RF13-RF22)
 Route::get('/api/dashboard', [ApiController::class, 'dashboard'])->name('api.dashboard');
 Route::get('/api/dashboard/export', [ApiController::class, 'dashboardExport'])->name('api.dashboard.export');
 Route::get('/api/admin/products', [ApiController::class, 'adminProducts'])->name('api.admin.products');
@@ -59,6 +59,18 @@ Route::post('/api/admin/categories', [ApiController::class, 'adminCreateCategory
 Route::put('/api/admin/categories/{id}', [ApiController::class, 'adminUpdateCategory'])->name('api.admin.categories.update');
 Route::post('/api/admin/categories/{id}/active', [ApiController::class, 'adminToggleCategoryActive'])->name('api.admin.categories.active');
 Route::delete('/api/admin/categories/{id}', [ApiController::class, 'adminDeleteCategory'])->name('api.admin.categories.delete');
+Route::get('/api/admin/flavors', [ApiController::class, 'adminFlavors'])->name('api.admin.flavors');
+Route::post('/api/admin/flavors', [ApiController::class, 'adminCreateFlavor'])->name('api.admin.flavors.create');
+Route::put('/api/admin/flavors/{id}', [ApiController::class, 'adminUpdateFlavor'])->name('api.admin.flavors.update');
+Route::post('/api/admin/flavors/{id}/availability', [ApiController::class, 'adminToggleFlavorAvailability'])->name('api.admin.flavors.availability');
+Route::post('/api/admin/flavors/{id}/active', [ApiController::class, 'adminToggleFlavorActive'])->name('api.admin.flavors.active');
+Route::delete('/api/admin/flavors/{id}', [ApiController::class, 'adminDeleteFlavor'])->name('api.admin.flavors.delete');
+Route::get('/api/admin/extras', [ApiController::class, 'adminExtras'])->name('api.admin.extras');
+Route::post('/api/admin/extras', [ApiController::class, 'adminCreateExtra'])->name('api.admin.extras.create');
+Route::put('/api/admin/extras/{id}', [ApiController::class, 'adminUpdateExtra'])->name('api.admin.extras.update');
+Route::post('/api/admin/extras/{id}/availability', [ApiController::class, 'adminToggleExtraAvailability'])->name('api.admin.extras.availability');
+Route::post('/api/admin/extras/{id}/active', [ApiController::class, 'adminToggleExtraActive'])->name('api.admin.extras.active');
+Route::delete('/api/admin/extras/{id}', [ApiController::class, 'adminDeleteExtra'])->name('api.admin.extras.delete');
 Route::get('/api/admin/users', [ApiController::class, 'adminUsers'])->name('api.admin.users');
 Route::post('/api/admin/users', [ApiController::class, 'adminCreateUser'])->name('api.admin.users.create');
 Route::put('/api/admin/users/{id}', [ApiController::class, 'adminUpdateUser'])->name('api.admin.users.update');

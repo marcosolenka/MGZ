@@ -879,13 +879,18 @@ export default function TotemView({ branding, onNavigate }) {
                 <div className="option-pills">
                   {customProduct.extras.map((ex) => {
                     const active = selExtras.some((e) => e.name === ex.name);
+                    const disabled = ex.available === false;
                     return (
                       <button
                         key={ex.name}
-                        className={`opt-pill ${active ? 'selected' : ''}`}
-                        onClick={() => toggleExtra(ex)}
+                        disabled={disabled}
+                        className={`opt-pill ${active ? 'selected' : ''} ${
+                          disabled ? 'disabled' : ''
+                        }`}
+                        onClick={() => !disabled && toggleExtra(ex)}
                       >
-                        {ex.name} (+{formatBRL(ex.additionalPrice)})
+                        {ex.name} ({Number(ex.additionalPrice || 0) > 0 ? `+${formatBRL(ex.additionalPrice)}` : 'Gratuito'})
+                        {disabled ? ' (Esgotado)' : ''}
                       </button>
                     );
                   })}

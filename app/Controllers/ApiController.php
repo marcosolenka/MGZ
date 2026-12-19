@@ -607,29 +607,46 @@ class ApiController
             RedisConnection::setJson($storeKey, $store);
         }
 
-        // Enriquecer sabores/extras com disponibilidade atual (RF15)
-        $flavorAvail = [];
+        // Enriquecer sabores/extras com dados e disponibilidade atuais (RF15 / RF18) e ocultar inativos
+        $activeFlavorsById = [];
         foreach ($flavors as $f) {
-            $flavorAvail[$f['_id']] = (bool) ($f['available'] ?? true);
+            $activeFlavorsById[(string) $f['_id']] = $f;
         }
-        $extraAvail = [];
+        $activeExtrasById = [];
         foreach ($extras as $e) {
-            $extraAvail[$e['_id']] = (bool) ($e['available'] ?? true);
+            $activeExtrasById[(string) $e['_id']] = $e;
         }
 
         foreach ($products as &$p) {
             if (!empty($p['flavors']) && is_array($p['flavors'])) {
-                foreach ($p['flavors'] as &$pf) {
-                    $pf['available'] = $flavorAvail[$pf['flavorId'] ?? ''] ?? true;
+                $filteredFlavors = [];
+                foreach ($p['flavors'] as $pf) {
+                    $fId = (string) ($pf['flavorId'] ?? '');
+                    if ($fId !== '' && isset($activeFlavorsById[$fId])) {
+                        $curr = $activeFlavorsById[$fId];
+                        $pf['name'] = (string) ($curr['name'] ?? ($pf['name'] ?? ''));
+                        $pf['available'] = (bool) ($curr['available'] ?? true);
+                        $filteredFlavors[] = $pf;
+                    }
                 }
+                $p['flavors'] = $filteredFlavors;
             }
             if (!empty($p['extras']) && is_array($p['extras'])) {
-                foreach ($p['extras'] as &$pe) {
-                    $pe['available'] = $extraAvail[$pe['extraId'] ?? ''] ?? true;
+                $filteredExtras = [];
+                foreach ($p['extras'] as $pe) {
+                    $eId = (string) ($pe['extraId'] ?? '');
+                    if ($eId !== '' && isset($activeExtrasById[$eId])) {
+                        $curr = $activeExtrasById[$eId];
+                        $pe['name'] = (string) ($curr['name'] ?? ($pe['name'] ?? ''));
+                        $pe['additionalPrice'] = (float) ($curr['additionalPrice'] ?? ($pe['additionalPrice'] ?? 0));
+                        $pe['available'] = (bool) ($curr['available'] ?? true);
+                        $filteredExtras[] = $pe;
+                    }
                 }
+                $p['extras'] = $filteredExtras;
             }
         }
-        unset($p, $pf, $pe);
+        unset($p);
 
         $this->json([
             'store' => $store,
@@ -725,11 +742,19 @@ class ApiController
             $cleanCpf = preg_replace('/\D+/', '', $rawCpf);
         }
 
-        // RN02: Revalidação concorrente de estoque diretamente no MongoDB
+        // RN02: Revalidação concorrente de estoque diretamente no MongoDB (produtos, sabores e extras)
         $allFlavors = MongoConnection::find('Flavors');
         $flavorAvailByName = [];
         foreach ($allFlavors as $f) {
             $flavorAvailByName[$f['name']] = (bool) ($f['available'] ?? true) && (bool) ($f['active'] ?? true);
+        }
+        $allExtras = MongoConnection::find('Extras');
+        $extraAvailByName = [];
+        $extraAvailById = [];
+        foreach ($allExtras as $e) {
+            $isAvail = (bool) ($e['available'] ?? true) && (bool) ($e['active'] ?? true);
+            $extraAvailByName[$e['name']] = $isAvail;
+            $extraAvailById[(string) $e['_id']] = $isAvail;
         }
 
         $unavailableItems = [];
@@ -781,18 +806,42 @@ class ApiController
             }
 
             $extraPrices = [];
+            $extraIdByName = [];
             foreach (($prod['extras'] ?? []) as $pe) {
                 $extraPrices[$pe['name']] = (float) $pe['additionalPrice'];
+                $extraIdByName[$pe['name']] = (string) ($pe['extraId'] ?? '');
             }
             $reqExtras = is_array($reqItem['extras'] ?? null) ? $reqItem['extras'] : [];
             $chosenExtras = [];
             $extrasSum = 0.0;
+            $extraSoldOut = null;
             foreach ($reqExtras as $eName) {
                 $nameStr = is_array($eName) ? (string) ($eName['name'] ?? '') : (string) $eName;
-                if ($nameStr !== '' && array_key_exists($nameStr, $extraPrices)) {
+                if ($nameStr === '') {
+                    continue;
+                }
+                $eIdStr = $extraIdByName[$nameStr] ?? '';
+                $isExtraAvailable = $eIdStr !== '' && isset($extraAvailById[$eIdStr])
+                    ? $extraAvailById[$eIdStr]
+                    : ($extraAvailByName[$nameStr] ?? true);
+                if (!$isExtraAvailable) {
+                    $extraSoldOut = $nameStr;
+                    break;
+                }
+                if (array_key_exists($nameStr, $extraPrices)) {
                     $chosenExtras[] = ['name' => $nameStr, 'additionalPrice' => $extraPrices[$nameStr]];
                     $extrasSum += $extraPrices[$nameStr];
                 }
+            }
+
+            if ($extraSoldOut !== null) {
+                $unavailableItems[] = [
+                    'index' => $idx,
+                    'productId' => $prodId,
+                    'name' => $prod['name'] . ' (adicional ' . $extraSoldOut . ')',
+                    'reason' => 'Adicional esgotado no momento',
+                ];
+                continue;
             }
 
             $unitPrice = (float) $prod['price'];
@@ -2332,7 +2381,9 @@ class ApiController
             if (isset($flavorsById[$fIdStr])) {
                 $f = $flavorsById[$fIdStr];
                 $mongoFlavors[] = ['flavorId' => new ObjectId($fIdStr), 'name' => $f['name']];
-                $esFlavors[] = ['flavorId' => $fIdStr, 'name' => $f['name'], 'available' => (bool) ($f['available'] ?? true)];
+                if (!empty($f['active'])) {
+                    $esFlavors[] = ['flavorId' => $fIdStr, 'name' => $f['name'], 'available' => (bool) ($f['available'] ?? true)];
+                }
             }
         }
 
@@ -2353,12 +2404,14 @@ class ApiController
                     'name' => $e['name'],
                     'additionalPrice' => (float) $e['additionalPrice'],
                 ];
-                $esExtras[] = [
-                    'extraId' => $eIdStr,
-                    'name' => $e['name'],
-                    'additionalPrice' => (float) $e['additionalPrice'],
-                    'available' => (bool) ($e['available'] ?? true),
-                ];
+                if (!empty($e['active'])) {
+                    $esExtras[] = [
+                        'extraId' => $eIdStr,
+                        'name' => $e['name'],
+                        'additionalPrice' => (float) $e['additionalPrice'],
+                        'available' => (bool) ($e['available'] ?? true),
+                    ];
+                }
             }
         }
 
@@ -2905,6 +2958,652 @@ class ApiController
         MongoConnection::deleteOne('Categories', ['_id' => $oid]);
         RedisConnection::deleteByPrefix('catalog:');
         $this->logAudit('audit', 'INFO', 'CATEGORY_DELETED', $actor, 'Categories', $id);
+        $this->json(['ok' => true, 'deletedId' => $id]);
+    }
+
+    // ==================== ADMIN — SABORES E COMPLEMENTOS (RF18 / RF15) ====================
+
+    /**
+     * Propaga alterações de sabores/extras nos produtos vinculados (MongoDB + Elasticsearch).
+     *
+     * @param array<int, array<string, mixed>> $products
+     */
+    private function syncProductsAfterOptionChange(array $products): void
+    {
+        if ($products === []) {
+            return;
+        }
+
+        $categories = MongoConnection::find('Categories');
+        $catNameById = [];
+        foreach ($categories as $c) {
+            $catNameById[(string) $c['_id']] = (string) ($c['name'] ?? '');
+        }
+
+        $allFlavors = MongoConnection::find('Flavors');
+        $flavorsById = [];
+        foreach ($allFlavors as $f) {
+            $flavorsById[(string) $f['_id']] = $f;
+        }
+
+        $allExtras = MongoConnection::find('Extras');
+        $extrasById = [];
+        foreach ($allExtras as $e) {
+            $extrasById[(string) $e['_id']] = $e;
+        }
+
+        $now = new UTCDateTime();
+
+        foreach ($products as $prod) {
+            $prodId = (string) ($prod['_id'] ?? '');
+            if (preg_match('/^[a-f0-9]{24}$/i', $prodId) !== 1) {
+                continue;
+            }
+
+            $mongoFlavors = [];
+            $esFlavors = [];
+            foreach (($prod['flavors'] ?? []) as $pf) {
+                $fId = (string) ($pf['flavorId'] ?? '');
+                if ($fId !== '' && isset($flavorsById[$fId])) {
+                    $curr = $flavorsById[$fId];
+                    $mongoFlavors[] = ['flavorId' => new ObjectId($fId), 'name' => (string) $curr['name']];
+                    if (!empty($curr['active'])) {
+                        $esFlavors[] = [
+                            'flavorId' => $fId,
+                            'name' => (string) $curr['name'],
+                            'available' => (bool) ($curr['available'] ?? true),
+                        ];
+                    }
+                }
+            }
+
+            $mongoExtras = [];
+            $esExtras = [];
+            foreach (($prod['extras'] ?? []) as $pe) {
+                $eId = (string) ($pe['extraId'] ?? '');
+                if ($eId !== '' && isset($extrasById[$eId])) {
+                    $curr = $extrasById[$eId];
+                    $price = round((float) ($curr['additionalPrice'] ?? 0), 2);
+                    $mongoExtras[] = [
+                        'extraId' => new ObjectId($eId),
+                        'name' => (string) $curr['name'],
+                        'additionalPrice' => $price,
+                    ];
+                    if (!empty($curr['active'])) {
+                        $esExtras[] = [
+                            'extraId' => $eId,
+                            'name' => (string) $curr['name'],
+                            'additionalPrice' => $price,
+                            'available' => (bool) ($curr['available'] ?? true),
+                        ];
+                    }
+                }
+            }
+
+            MongoConnection::updateOne(
+                'Products',
+                ['_id' => new ObjectId($prodId)],
+                [
+                    '$set' => [
+                        'flavors' => $mongoFlavors,
+                        'extras' => $mongoExtras,
+                        'updatedAt' => $now,
+                    ],
+                ]
+            );
+
+            $catId = (string) ($prod['categoryId'] ?? '');
+            ElasticsearchClient::indexCatalogDocument([
+                'productId' => $prodId,
+                'categoryId' => $catId,
+                'categoryName' => $catNameById[$catId] ?? '',
+                'name' => (string) ($prod['name'] ?? ''),
+                'description' => (string) ($prod['description'] ?? ''),
+                'price' => round((float) ($prod['price'] ?? 0), 2),
+                'images' => is_array($prod['images'] ?? null) ? $prod['images'] : [],
+                'sizes' => is_array($prod['sizes'] ?? null) ? $prod['sizes'] : [],
+                'flavors' => $esFlavors,
+                'extras' => $esExtras,
+                'active' => (bool) ($prod['active'] ?? true),
+                'available' => (bool) ($prod['available'] ?? true),
+                'syncedAt' => date(DATE_ATOM),
+            ]);
+        }
+    }
+
+    public function adminFlavors(Request $request): void
+    {
+        if ($this->requireRoles(['admin', 'root']) === null) {
+            return;
+        }
+
+        $flavors = MongoConnection::find('Flavors', [], ['sort' => ['active' => -1, 'name' => 1]]);
+        $countsAgg = MongoConnection::aggregate('Products', [
+            ['$unwind' => '$flavors'],
+            ['$group' => ['_id' => '$flavors.flavorId', 'count' => ['$sum' => 1]]],
+        ]);
+        $countsById = [];
+        foreach ($countsAgg as $row) {
+            $countsById[(string) ($row['_id'] ?? '')] = (int) ($row['count'] ?? 0);
+        }
+
+        foreach ($flavors as &$fl) {
+            $fl['description'] = (string) ($fl['description'] ?? '');
+            $fl['available'] = (bool) ($fl['available'] ?? true);
+            $fl['active'] = (bool) ($fl['active'] ?? true);
+            $fl['productCount'] = $countsById[(string) $fl['_id']] ?? 0;
+        }
+        unset($fl);
+
+        $this->json(['flavors' => $flavors]);
+    }
+
+    public function adminCreateFlavor(Request $request): void
+    {
+        $actor = $this->requireRoles(['admin', 'root']);
+        if ($actor === null) {
+            return;
+        }
+
+        $body = $this->jsonBody();
+        $name = trim((string) ($body['name'] ?? ''));
+        $description = trim((string) ($body['description'] ?? ''));
+        $available = array_key_exists('available', $body) ? (bool) $body['available'] : true;
+        $active = array_key_exists('active', $body) ? (bool) $body['active'] : true;
+
+        if ($name === '') {
+            $this->json(['error' => 'Informe o nome do sabor.'], 422);
+            return;
+        }
+        if (mb_strlen($name) > 80) {
+            $this->json(['error' => 'O nome do sabor deve ter no máximo 80 caracteres.'], 422);
+            return;
+        }
+
+        $duplicate = MongoConnection::findOne('Flavors', ['name' => new Regex('^' . preg_quote($name, '/') . '$', 'i')]);
+        if ($duplicate !== null) {
+            $this->json(['error' => 'Já existe um sabor cadastrado com este nome.'], 409);
+            return;
+        }
+
+        $flavorId = new ObjectId();
+        $now = new UTCDateTime();
+
+        MongoConnection::insertMany('Flavors', [[
+            '_id' => $flavorId,
+            'name' => $name,
+            'description' => $description,
+            'available' => $available,
+            'active' => $active,
+            'createdAt' => $now,
+            'updatedAt' => $now,
+        ]]);
+
+        RedisConnection::deleteByPrefix('catalog:');
+        $this->logAudit('audit', 'INFO', 'FLAVOR_CREATED', $actor, 'Flavors', (string) $flavorId, [
+            'name' => $name,
+            'available' => $available,
+        ]);
+
+        $created = MongoConnection::findOne('Flavors', ['_id' => $flavorId]);
+        $this->json(['ok' => true, 'flavor' => $created], 201);
+    }
+
+    public function adminUpdateFlavor(Request $request): void
+    {
+        $actor = $this->requireRoles(['admin', 'root']);
+        if ($actor === null) {
+            return;
+        }
+
+        $id = (string) $request->getParam('id', '');
+        if (preg_match('/^[a-f0-9]{24}$/i', $id) !== 1) {
+            $this->json(['error' => 'ID inválido.'], 400);
+            return;
+        }
+
+        $oid = new ObjectId($id);
+        $existing = MongoConnection::findOne('Flavors', ['_id' => $oid]);
+        if ($existing === null) {
+            $this->json(['error' => 'Sabor não encontrado.'], 404);
+            return;
+        }
+
+        $body = $this->jsonBody();
+        $name = trim((string) ($body['name'] ?? ''));
+        $description = trim((string) ($body['description'] ?? ($existing['description'] ?? '')));
+        if ($name === '') {
+            $this->json(['error' => 'Informe o nome do sabor.'], 422);
+            return;
+        }
+        if (mb_strlen($name) > 80) {
+            $this->json(['error' => 'O nome do sabor deve ter no máximo 80 caracteres.'], 422);
+            return;
+        }
+
+        $duplicate = MongoConnection::findOne('Flavors', [
+            '_id' => ['$ne' => $oid],
+            'name' => new Regex('^' . preg_quote($name, '/') . '$', 'i'),
+        ]);
+        if ($duplicate !== null) {
+            $this->json(['error' => 'Já existe outro sabor cadastrado com este nome.'], 409);
+            return;
+        }
+
+        $available = array_key_exists('available', $body) ? (bool) $body['available'] : (bool) ($existing['available'] ?? true);
+        $active = array_key_exists('active', $body) ? (bool) $body['active'] : (bool) ($existing['active'] ?? true);
+
+        MongoConnection::updateOne(
+            'Flavors',
+            ['_id' => $oid],
+            [
+                '$set' => [
+                    'name' => $name,
+                    'description' => $description,
+                    'available' => $available,
+                    'active' => $active,
+                    'updatedAt' => new UTCDateTime(),
+                ],
+            ]
+        );
+
+        $linkedProducts = MongoConnection::find('Products', ['flavors.flavorId' => $oid]);
+        $this->syncProductsAfterOptionChange($linkedProducts);
+        RedisConnection::deleteByPrefix('catalog:');
+
+        $this->logAudit('audit', 'INFO', 'FLAVOR_UPDATED', $actor, 'Flavors', $id, [
+            'name' => $name,
+            'available' => $available,
+            'active' => $active,
+        ]);
+
+        $updated = MongoConnection::findOne('Flavors', ['_id' => $oid]);
+        $this->json(['ok' => true, 'flavor' => $updated]);
+    }
+
+    public function adminToggleFlavorAvailability(Request $request): void
+    {
+        $actor = $this->requireRoles(['admin', 'root']);
+        if ($actor === null) {
+            return;
+        }
+
+        $id = (string) $request->getParam('id', '');
+        if (preg_match('/^[a-f0-9]{24}$/i', $id) !== 1) {
+            $this->json(['error' => 'ID inválido.'], 400);
+            return;
+        }
+
+        $oid = new ObjectId($id);
+        $existing = MongoConnection::findOne('Flavors', ['_id' => $oid]);
+        if ($existing === null) {
+            $this->json(['error' => 'Sabor não encontrado.'], 404);
+            return;
+        }
+
+        $body = $this->jsonBody();
+        $available = (bool) ($body['available'] ?? false);
+
+        MongoConnection::updateOne(
+            'Flavors',
+            ['_id' => $oid],
+            ['$set' => ['available' => $available, 'updatedAt' => new UTCDateTime()]]
+        );
+
+        $linkedProducts = MongoConnection::find('Products', ['flavors.flavorId' => $oid]);
+        $this->syncProductsAfterOptionChange($linkedProducts);
+        RedisConnection::deleteByPrefix('catalog:');
+
+        $this->logAudit('audit', 'INFO', 'FLAVOR_AVAILABILITY_UPDATED', $actor, 'Flavors', $id, [
+            'name' => (string) ($existing['name'] ?? ''),
+            'available' => $available,
+        ]);
+
+        $this->json(['ok' => true, 'flavorId' => $id, 'available' => $available]);
+    }
+
+    public function adminToggleFlavorActive(Request $request): void
+    {
+        $actor = $this->requireRoles(['admin', 'root']);
+        if ($actor === null) {
+            return;
+        }
+
+        $id = (string) $request->getParam('id', '');
+        if (preg_match('/^[a-f0-9]{24}$/i', $id) !== 1) {
+            $this->json(['error' => 'ID inválido.'], 400);
+            return;
+        }
+
+        $oid = new ObjectId($id);
+        $existing = MongoConnection::findOne('Flavors', ['_id' => $oid]);
+        if ($existing === null) {
+            $this->json(['error' => 'Sabor não encontrado.'], 404);
+            return;
+        }
+
+        $body = $this->jsonBody();
+        $active = (bool) ($body['active'] ?? false);
+
+        MongoConnection::updateOne(
+            'Flavors',
+            ['_id' => $oid],
+            ['$set' => ['active' => $active, 'updatedAt' => new UTCDateTime()]]
+        );
+
+        $linkedProducts = MongoConnection::find('Products', ['flavors.flavorId' => $oid]);
+        $this->syncProductsAfterOptionChange($linkedProducts);
+        RedisConnection::deleteByPrefix('catalog:');
+
+        $this->logAudit('audit', 'INFO', $active ? 'FLAVOR_REACTIVATED' : 'FLAVOR_INACTIVATED', $actor, 'Flavors', $id, [
+            'name' => (string) ($existing['name'] ?? ''),
+        ]);
+
+        $this->json(['ok' => true, 'flavorId' => $id, 'active' => $active]);
+    }
+
+    public function adminDeleteFlavor(Request $request): void
+    {
+        $actor = $this->requireRoles(['admin', 'root']);
+        if ($actor === null) {
+            return;
+        }
+
+        $id = (string) $request->getParam('id', '');
+        if (preg_match('/^[a-f0-9]{24}$/i', $id) !== 1) {
+            $this->json(['error' => 'ID inválido.'], 400);
+            return;
+        }
+
+        $oid = new ObjectId($id);
+        $linkedProducts = MongoConnection::count('Products', ['flavors.flavorId' => $oid]);
+        if ($linkedProducts > 0) {
+            $this->json([
+                'error' => "Este sabor está vinculado a {$linkedProducts} produto(s) e não pode ser excluído. Inative o sabor ou desvincule-o dos produtos primeiro.",
+            ], 409);
+            return;
+        }
+
+        MongoConnection::deleteOne('Flavors', ['_id' => $oid]);
+        RedisConnection::deleteByPrefix('catalog:');
+        $this->logAudit('audit', 'INFO', 'FLAVOR_DELETED', $actor, 'Flavors', $id);
+        $this->json(['ok' => true, 'deletedId' => $id]);
+    }
+
+    public function adminExtras(Request $request): void
+    {
+        if ($this->requireRoles(['admin', 'root']) === null) {
+            return;
+        }
+
+        $extras = MongoConnection::find('Extras', [], ['sort' => ['active' => -1, 'name' => 1]]);
+        $countsAgg = MongoConnection::aggregate('Products', [
+            ['$unwind' => '$extras'],
+            ['$group' => ['_id' => '$extras.extraId', 'count' => ['$sum' => 1]]],
+        ]);
+        $countsById = [];
+        foreach ($countsAgg as $row) {
+            $countsById[(string) ($row['_id'] ?? '')] = (int) ($row['count'] ?? 0);
+        }
+
+        foreach ($extras as &$ex) {
+            $ex['description'] = (string) ($ex['description'] ?? '');
+            $ex['additionalPrice'] = round((float) ($ex['additionalPrice'] ?? 0), 2);
+            $ex['available'] = (bool) ($ex['available'] ?? true);
+            $ex['active'] = (bool) ($ex['active'] ?? true);
+            $ex['productCount'] = $countsById[(string) $ex['_id']] ?? 0;
+        }
+        unset($ex);
+
+        $this->json(['extras' => $extras]);
+    }
+
+    public function adminCreateExtra(Request $request): void
+    {
+        $actor = $this->requireRoles(['admin', 'root']);
+        if ($actor === null) {
+            return;
+        }
+
+        $body = $this->jsonBody();
+        $name = trim((string) ($body['name'] ?? ''));
+        $description = trim((string) ($body['description'] ?? ''));
+        $rawPrice = $body['additionalPrice'] ?? 0;
+        $additionalPrice = is_numeric($rawPrice) ? round((float) $rawPrice, 2) : -1.0;
+        $available = array_key_exists('available', $body) ? (bool) $body['available'] : true;
+        $active = array_key_exists('active', $body) ? (bool) $body['active'] : true;
+
+        if ($name === '') {
+            $this->json(['error' => 'Informe o nome do complemento/adicional.'], 422);
+            return;
+        }
+        if (mb_strlen($name) > 80) {
+            $this->json(['error' => 'O nome do complemento deve ter no máximo 80 caracteres.'], 422);
+            return;
+        }
+        if ($additionalPrice < 0) {
+            $this->json(['error' => 'Informe um preço adicional válido (maior ou igual a R$ 0,00).'], 422);
+            return;
+        }
+
+        $duplicate = MongoConnection::findOne('Extras', ['name' => new Regex('^' . preg_quote($name, '/') . '$', 'i')]);
+        if ($duplicate !== null) {
+            $this->json(['error' => 'Já existe um complemento/adicional cadastrado com este nome.'], 409);
+            return;
+        }
+
+        $extraId = new ObjectId();
+        $now = new UTCDateTime();
+
+        MongoConnection::insertMany('Extras', [[
+            '_id' => $extraId,
+            'name' => $name,
+            'description' => $description,
+            'additionalPrice' => $additionalPrice,
+            'available' => $available,
+            'active' => $active,
+            'createdAt' => $now,
+            'updatedAt' => $now,
+        ]]);
+
+        RedisConnection::deleteByPrefix('catalog:');
+        $this->logAudit('audit', 'INFO', 'EXTRA_CREATED', $actor, 'Extras', (string) $extraId, [
+            'name' => $name,
+            'additionalPrice' => $additionalPrice,
+            'available' => $available,
+        ]);
+
+        $created = MongoConnection::findOne('Extras', ['_id' => $extraId]);
+        $this->json(['ok' => true, 'extra' => $created], 201);
+    }
+
+    public function adminUpdateExtra(Request $request): void
+    {
+        $actor = $this->requireRoles(['admin', 'root']);
+        if ($actor === null) {
+            return;
+        }
+
+        $id = (string) $request->getParam('id', '');
+        if (preg_match('/^[a-f0-9]{24}$/i', $id) !== 1) {
+            $this->json(['error' => 'ID inválido.'], 400);
+            return;
+        }
+
+        $oid = new ObjectId($id);
+        $existing = MongoConnection::findOne('Extras', ['_id' => $oid]);
+        if ($existing === null) {
+            $this->json(['error' => 'Complemento/adicional não encontrado.'], 404);
+            return;
+        }
+
+        $body = $this->jsonBody();
+        $name = trim((string) ($body['name'] ?? ''));
+        $description = trim((string) ($body['description'] ?? ($existing['description'] ?? '')));
+        $rawPrice = $body['additionalPrice'] ?? ($existing['additionalPrice'] ?? 0);
+        $additionalPrice = is_numeric($rawPrice) ? round((float) $rawPrice, 2) : -1.0;
+
+        if ($name === '') {
+            $this->json(['error' => 'Informe o nome do complemento/adicional.'], 422);
+            return;
+        }
+        if (mb_strlen($name) > 80) {
+            $this->json(['error' => 'O nome do complemento deve ter no máximo 80 caracteres.'], 422);
+            return;
+        }
+        if ($additionalPrice < 0) {
+            $this->json(['error' => 'Informe um preço adicional válido (maior ou igual a R$ 0,00).'], 422);
+            return;
+        }
+
+        $duplicate = MongoConnection::findOne('Extras', [
+            '_id' => ['$ne' => $oid],
+            'name' => new Regex('^' . preg_quote($name, '/') . '$', 'i'),
+        ]);
+        if ($duplicate !== null) {
+            $this->json(['error' => 'Já existe outro complemento/adicional com este nome.'], 409);
+            return;
+        }
+
+        $available = array_key_exists('available', $body) ? (bool) $body['available'] : (bool) ($existing['available'] ?? true);
+        $active = array_key_exists('active', $body) ? (bool) $body['active'] : (bool) ($existing['active'] ?? true);
+
+        MongoConnection::updateOne(
+            'Extras',
+            ['_id' => $oid],
+            [
+                '$set' => [
+                    'name' => $name,
+                    'description' => $description,
+                    'additionalPrice' => $additionalPrice,
+                    'available' => $available,
+                    'active' => $active,
+                    'updatedAt' => new UTCDateTime(),
+                ],
+            ]
+        );
+
+        $linkedProducts = MongoConnection::find('Products', ['extras.extraId' => $oid]);
+        $this->syncProductsAfterOptionChange($linkedProducts);
+        RedisConnection::deleteByPrefix('catalog:');
+
+        $this->logAudit('audit', 'INFO', 'EXTRA_UPDATED', $actor, 'Extras', $id, [
+            'name' => $name,
+            'additionalPrice' => $additionalPrice,
+            'available' => $available,
+            'active' => $active,
+        ]);
+
+        $updated = MongoConnection::findOne('Extras', ['_id' => $oid]);
+        $this->json(['ok' => true, 'extra' => $updated]);
+    }
+
+    public function adminToggleExtraAvailability(Request $request): void
+    {
+        $actor = $this->requireRoles(['admin', 'root']);
+        if ($actor === null) {
+            return;
+        }
+
+        $id = (string) $request->getParam('id', '');
+        if (preg_match('/^[a-f0-9]{24}$/i', $id) !== 1) {
+            $this->json(['error' => 'ID inválido.'], 400);
+            return;
+        }
+
+        $oid = new ObjectId($id);
+        $existing = MongoConnection::findOne('Extras', ['_id' => $oid]);
+        if ($existing === null) {
+            $this->json(['error' => 'Complemento/adicional não encontrado.'], 404);
+            return;
+        }
+
+        $body = $this->jsonBody();
+        $available = (bool) ($body['available'] ?? false);
+
+        MongoConnection::updateOne(
+            'Extras',
+            ['_id' => $oid],
+            ['$set' => ['available' => $available, 'updatedAt' => new UTCDateTime()]]
+        );
+
+        $linkedProducts = MongoConnection::find('Products', ['extras.extraId' => $oid]);
+        $this->syncProductsAfterOptionChange($linkedProducts);
+        RedisConnection::deleteByPrefix('catalog:');
+
+        $this->logAudit('audit', 'INFO', 'EXTRA_AVAILABILITY_UPDATED', $actor, 'Extras', $id, [
+            'name' => (string) ($existing['name'] ?? ''),
+            'available' => $available,
+        ]);
+
+        $this->json(['ok' => true, 'extraId' => $id, 'available' => $available]);
+    }
+
+    public function adminToggleExtraActive(Request $request): void
+    {
+        $actor = $this->requireRoles(['admin', 'root']);
+        if ($actor === null) {
+            return;
+        }
+
+        $id = (string) $request->getParam('id', '');
+        if (preg_match('/^[a-f0-9]{24}$/i', $id) !== 1) {
+            $this->json(['error' => 'ID inválido.'], 400);
+            return;
+        }
+
+        $oid = new ObjectId($id);
+        $existing = MongoConnection::findOne('Extras', ['_id' => $oid]);
+        if ($existing === null) {
+            $this->json(['error' => 'Complemento/adicional não encontrado.'], 404);
+            return;
+        }
+
+        $body = $this->jsonBody();
+        $active = (bool) ($body['active'] ?? false);
+
+        MongoConnection::updateOne(
+            'Extras',
+            ['_id' => $oid],
+            ['$set' => ['active' => $active, 'updatedAt' => new UTCDateTime()]]
+        );
+
+        $linkedProducts = MongoConnection::find('Products', ['extras.extraId' => $oid]);
+        $this->syncProductsAfterOptionChange($linkedProducts);
+        RedisConnection::deleteByPrefix('catalog:');
+
+        $this->logAudit('audit', 'INFO', $active ? 'EXTRA_REACTIVATED' : 'EXTRA_INACTIVATED', $actor, 'Extras', $id, [
+            'name' => (string) ($existing['name'] ?? ''),
+        ]);
+
+        $this->json(['ok' => true, 'extraId' => $id, 'active' => $active]);
+    }
+
+    public function adminDeleteExtra(Request $request): void
+    {
+        $actor = $this->requireRoles(['admin', 'root']);
+        if ($actor === null) {
+            return;
+        }
+
+        $id = (string) $request->getParam('id', '');
+        if (preg_match('/^[a-f0-9]{24}$/i', $id) !== 1) {
+            $this->json(['error' => 'ID inválido.'], 400);
+            return;
+        }
+
+        $oid = new ObjectId($id);
+        $linkedProducts = MongoConnection::count('Products', ['extras.extraId' => $oid]);
+        if ($linkedProducts > 0) {
+            $this->json([
+                'error' => "Este complemento está vinculado a {$linkedProducts} produto(s) e não pode ser excluído. Inative o complemento ou desvincule-o dos produtos primeiro.",
+            ], 409);
+            return;
+        }
+
+        MongoConnection::deleteOne('Extras', ['_id' => $oid]);
+        RedisConnection::deleteByPrefix('catalog:');
+        $this->logAudit('audit', 'INFO', 'EXTRA_DELETED', $actor, 'Extras', $id);
         $this->json(['ok' => true, 'deletedId' => $id]);
     }
 

@@ -5,6 +5,7 @@ import {
   AdminDashboardView,
   AdminProductsView,
   AdminCategoriesView,
+  AdminFlavorsExtrasView,
   AdminUsersView,
   CashierView,
   RootView,
@@ -77,6 +78,10 @@ export default function App() {
     '/admin/produtos/inativos',
     '/admin/categorias',
     '/admin/categorias/inativas',
+    '/admin/sabores',
+    '/admin/sabores/inativos',
+    '/admin/extras',
+    '/admin/extras/inativos',
     '/admin/usuarios',
     '/admin/usuarios/inativos',
     '/caixa',
@@ -118,6 +123,26 @@ export default function App() {
           user={user}
           branding={branding}
           initialView={path === '/admin/categorias/inativas' ? 'inactive' : 'active'}
+          onUserUpdated={setUser}
+          onNavigate={navigate}
+          onLogout={handleLogout}
+        />
+      );
+    }
+    if (
+      path === '/admin/sabores' ||
+      path === '/admin/sabores/inativos' ||
+      path === '/admin/extras' ||
+      path === '/admin/extras/inativos'
+    ) {
+      const isExtras = path.startsWith('/admin/extras');
+      const isInactive = path.endsWith('/inativos');
+      return (
+        <AdminFlavorsExtrasView
+          user={user}
+          branding={branding}
+          initialSection={isExtras ? 'extras' : 'flavors'}
+          initialView={isInactive ? 'inactive' : 'active'}
           onUserUpdated={setUser}
           onNavigate={navigate}
           onLogout={handleLogout}

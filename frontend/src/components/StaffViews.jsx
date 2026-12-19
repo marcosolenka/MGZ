@@ -72,6 +72,9 @@ export function LoginView({ user, branding, onLoginSuccess, onNavigate }) {
                   <button className="btn-primary" onClick={() => onNavigate('/admin/categorias')}>
                     Gerenciar Categorias
                   </button>
+                  <button className="btn-primary" onClick={() => onNavigate('/admin/sabores')}>
+                    Gerenciar Sabores e Adicionais
+                  </button>
                   <button className="btn-primary" onClick={() => onNavigate('/admin/usuarios')}>
                     Gerenciar Usuários
                   </button>
@@ -235,6 +238,16 @@ function StaffNav({ user, branding, currentPath, onNavigate, onLogout, onUserUpd
                 onClick={() => onNavigate('/admin/categorias')}
               >
                 Categorias
+              </button>
+              <button
+                className={
+                  currentPath.startsWith('/admin/sabores') || currentPath.startsWith('/admin/extras')
+                    ? 'active'
+                    : ''
+                }
+                onClick={() => onNavigate('/admin/sabores')}
+              >
+                Sabores &amp; Extras
               </button>
               <button
                 className={currentPath.startsWith('/admin/usuarios') ? 'active' : ''}
@@ -1336,34 +1349,68 @@ export function AdminProductsView({ user, branding, initialView = 'active', onUs
 
               <div className="custom-group">
                 <h4>Sabores Vinculados</h4>
-                <div className="option-pills">
-                  {flavors.map((fl) => (
+                {flavors.length === 0 ? (
+                  <p className="hint-text">
+                    Nenhum sabor ativo cadastrado.{' '}
                     <button
                       type="button"
-                      key={fl._id}
-                      className={`opt-pill small ${form.flavorIds.includes(fl._id) ? 'selected' : ''}`}
-                      onClick={() => toggleSelection('flavorIds', fl._id)}
+                      className="btn-ghost"
+                      onClick={() => {
+                        setModalOpen(false);
+                        onNavigate('/admin/sabores');
+                      }}
                     >
-                      {fl.name}
+                      Cadastrar sabores →
                     </button>
-                  ))}
-                </div>
+                  </p>
+                ) : (
+                  <div className="option-pills">
+                    {flavors.map((fl) => (
+                      <button
+                        type="button"
+                        key={fl._id}
+                        className={`opt-pill small ${form.flavorIds.includes(fl._id) ? 'selected' : ''}`}
+                        onClick={() => toggleSelection('flavorIds', fl._id)}
+                      >
+                        {fl.name}
+                        {fl.available === false ? ' (Esgotado)' : ''}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div className="custom-group">
                 <h4>Coberturas e Adicionais Vinculados</h4>
-                <div className="option-pills">
-                  {extras.map((ex) => (
+                {extras.length === 0 ? (
+                  <p className="hint-text">
+                    Nenhum adicional ativo cadastrado.{' '}
                     <button
                       type="button"
-                      key={ex._id}
-                      className={`opt-pill small ${form.extraIds.includes(ex._id) ? 'selected' : ''}`}
-                      onClick={() => toggleSelection('extraIds', ex._id)}
+                      className="btn-ghost"
+                      onClick={() => {
+                        setModalOpen(false);
+                        onNavigate('/admin/extras');
+                      }}
                     >
-                      {ex.name} (+{formatBRL(ex.additionalPrice)})
+                      Cadastrar adicionais →
                     </button>
-                  ))}
-                </div>
+                  </p>
+                ) : (
+                  <div className="option-pills">
+                    {extras.map((ex) => (
+                      <button
+                        type="button"
+                        key={ex._id}
+                        className={`opt-pill small ${form.extraIds.includes(ex._id) ? 'selected' : ''}`}
+                        onClick={() => toggleSelection('extraIds', ex._id)}
+                      >
+                        {ex.name} ({Number(ex.additionalPrice || 0) > 0 ? `+${formatBRL(ex.additionalPrice)}` : 'Gratuito'})
+                        {ex.available === false ? ' (Esgotado)' : ''}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <label className="checkbox-row">
@@ -1770,6 +1817,483 @@ export function AdminCategoriesView({ user, branding, initialView = 'active', on
                 </button>
                 <button type="submit" className="btn-primary" disabled={saving}>
                   {saving ? 'Salvando...' : editingId ? 'Salvar Alterações' : 'Cadastrar Categoria'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ==================== SABORES E COMPLEMENTOS — GESTÃO (RF18 / RF15) ====================
+export function AdminFlavorsExtrasView({
+  user,
+  branding,
+  initialSection = 'flavors',
+  initialView = 'active',
+  onUserUpdated,
+  onNavigate,
+  onLogout,
+}) {
+  const isExtras = initialSection === 'extras';
+  const isInactiveView = initialView === 'inactive';
+  const currentRoute = isExtras
+    ? isInactiveView
+      ? '/admin/extras/inativos'
+      : '/admin/extras'
+    : isInactiveView
+    ? '/admin/sabores/inativos'
+    : '/admin/sabores';
+
+  const [flavors, setFlavors] = useState([]);
+  const [extras, setExtras] = useState([]);
+  const [search, setSearch] = useState('');
+  const [error, setError] = useState('');
+  const [feedback, setFeedback] = useState({ type: '', text: '' });
+
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingId, setEditingId] = useState(null);
+  const [form, setForm] = useState({
+    name: '',
+    description: '',
+    additionalPrice: '0.00',
+    available: true,
+    active: true,
+  });
+  const [saving, setSaving] = useState(false);
+
+  const loadAll = useCallback(async () => {
+    const [resFl, resEx] = await Promise.all([
+      fetch('/api/admin/flavors'),
+      fetch('/api/admin/extras'),
+    ]);
+    if (resFl.status === 401 || resEx.status === 401) {
+      onNavigate('/login');
+      return;
+    }
+    if (resFl.status === 403 || resEx.status === 403) {
+      setError('Acesso restrito aos perfis Administrador ou Root.');
+      return;
+    }
+    const [dataFl, dataEx] = await Promise.all([resFl.json(), resEx.json()]);
+    setFlavors(dataFl.flavors || []);
+    setExtras(dataEx.extras || []);
+  }, [onNavigate]);
+
+  useEffect(() => {
+    loadAll();
+  }, [loadAll]);
+
+  const openCreateModal = () => {
+    setEditingId(null);
+    setFeedback({ type: '', text: '' });
+    setForm({
+      name: '',
+      description: '',
+      additionalPrice: '0.00',
+      available: true,
+      active: true,
+    });
+    setModalOpen(true);
+  };
+
+  const openEditModal = (item) => {
+    setEditingId(item._id);
+    setFeedback({ type: '', text: '' });
+    setForm({
+      name: item.name || '',
+      description: item.description || '',
+      additionalPrice: isExtras ? String(Number(item.additionalPrice || 0).toFixed(2)) : '0.00',
+      available: Boolean(item.available),
+      active: Boolean(item.active),
+    });
+    setModalOpen(true);
+  };
+
+  const handleSave = async (e) => {
+    e.preventDefault();
+    setSaving(true);
+    setFeedback({ type: '', text: '' });
+    try {
+      const base = isExtras ? '/api/admin/extras' : '/api/admin/flavors';
+      const url = editingId ? `${base}/${editingId}` : base;
+      const method = editingId ? 'PUT' : 'POST';
+      const payload = isExtras
+        ? {
+            name: form.name,
+            description: form.description,
+            additionalPrice: Number(String(form.additionalPrice).replace(',', '.')),
+            available: form.available,
+            active: form.active,
+          }
+        : {
+            name: form.name,
+            description: form.description,
+            available: form.available,
+            active: form.active,
+          };
+
+      const res = await fetch(url, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setFeedback({ type: 'error', text: data.error || 'Erro ao salvar registro.' });
+        return;
+      }
+      setModalOpen(false);
+      const label = isExtras ? 'Complemento/adicional' : 'Sabor';
+      setFeedback({
+        type: 'success',
+        text: editingId ? `${label} atualizado com sucesso.` : `${label} cadastrado com sucesso.`,
+      });
+      loadAll();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const toggleAvailability = async (item) => {
+    setFeedback({ type: '', text: '' });
+    const base = isExtras ? '/api/admin/extras' : '/api/admin/flavors';
+    const nextAvail = !item.available;
+    const res = await fetch(`${base}/${item._id}/availability`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ available: nextAvail }),
+    });
+    if (res.ok) {
+      const label = isExtras ? 'Complemento' : 'Sabor';
+      setFeedback({
+        type: 'success',
+        text: `${label} "${item.name}" marcado como ${nextAvail ? 'Disponível' : 'Esgotado'} no Totem.`,
+      });
+    }
+    loadAll();
+  };
+
+  const toggleActive = async (item) => {
+    setFeedback({ type: '', text: '' });
+    const base = isExtras ? '/api/admin/extras' : '/api/admin/flavors';
+    const nextActive = !item.active;
+    const res = await fetch(`${base}/${item._id}/active`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ active: nextActive }),
+    });
+    if (res.ok) {
+      const label = isExtras ? 'Complemento' : 'Sabor';
+      setFeedback({
+        type: 'success',
+        text: nextActive
+          ? `${label} "${item.name}" reativado.`
+          : `${label} "${item.name}" inativado e ocultado do Totem.`,
+      });
+    }
+    loadAll();
+  };
+
+  const handleDelete = async (item) => {
+    const label = isExtras ? 'o complemento' : 'o sabor';
+    if (!window.confirm(`Deseja excluir permanentemente ${label} "${item.name}"?`)) return;
+    setFeedback({ type: '', text: '' });
+    const base = isExtras ? '/api/admin/extras' : '/api/admin/flavors';
+    const res = await fetch(`${base}/${item._id}`, { method: 'DELETE' });
+    const data = await res.json();
+    if (!res.ok) {
+      setFeedback({ type: 'error', text: data.error || 'Não foi possível excluir.' });
+      return;
+    }
+    setFeedback({ type: 'success', text: `"${item.name}" excluído permanentemente.` });
+    loadAll();
+  };
+
+  if (error) {
+    return (
+      <div className="staff-shell">
+        <StaffNav user={user} branding={branding} currentPath={currentRoute} onNavigate={onNavigate} onLogout={onLogout} onUserUpdated={onUserUpdated} />
+        <div className="staff-main">
+          <div className="form-error">{error}</div>
+        </div>
+      </div>
+    );
+  }
+
+  const sourceList = isExtras ? extras : flavors;
+  const activeList = sourceList.filter((item) => Boolean(item.active));
+  const inactiveList = sourceList.filter((item) => !item.active);
+  const currentList = isInactiveView ? inactiveList : activeList;
+
+  const filtered = currentList.filter((item) => {
+    const q = search.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      (item.name || '').toLowerCase().includes(q) ||
+      (item.description || '').toLowerCase().includes(q)
+    );
+  });
+
+  const activeFlavorsCount = flavors.filter((f) => Boolean(f.active)).length;
+  const activeExtrasCount = extras.filter((e) => Boolean(e.active)).length;
+
+  return (
+    <div className="staff-shell">
+      <StaffNav user={user} branding={branding} currentPath={currentRoute} onNavigate={onNavigate} onLogout={onLogout} onUserUpdated={onUserUpdated} />
+      <main className="staff-main">
+        <div className="staff-page-head">
+          <div>
+            <h2>
+              {isExtras
+                ? isInactiveView
+                  ? 'Complementos e Adicionais Inativos'
+                  : 'Complementos e Adicionais Ativos'
+                : isInactiveView
+                ? 'Sabores Inativos'
+                : 'Sabores Ativos'}
+            </h2>
+            <p className="hint-text">
+              {isExtras
+                ? 'Cadastre coberturas, caldas e adicionais com preço extra e controle a disponibilidade no totem.'
+                : 'Cadastre sabores de massa/recheio vinculados aos produtos e marque itens esgotados em tempo real.'}
+            </p>
+          </div>
+          <button className="btn-primary" onClick={openCreateModal}>
+            {isExtras ? '+ Cadastrar Adicional' : '+ Cadastrar Sabor'}
+          </button>
+        </div>
+
+        <div className="subview-switcher">
+          <button
+            type="button"
+            className={`subview-tab ${!isExtras ? 'active' : ''}`}
+            onClick={() => {
+              setFeedback({ type: '', text: '' });
+              setSearch('');
+              onNavigate('/admin/sabores');
+            }}
+          >
+            Sabores <span className="subview-count">{activeFlavorsCount}</span>
+          </button>
+          <button
+            type="button"
+            className={`subview-tab ${isExtras ? 'active' : ''}`}
+            onClick={() => {
+              setFeedback({ type: '', text: '' });
+              setSearch('');
+              onNavigate('/admin/extras');
+            }}
+          >
+            Coberturas &amp; Adicionais <span className="subview-count">{activeExtrasCount}</span>
+          </button>
+        </div>
+
+        <div className="subview-switcher">
+          <button
+            type="button"
+            className={`subview-tab ${!isInactiveView ? 'active' : ''}`}
+            onClick={() => {
+              setFeedback({ type: '', text: '' });
+              setSearch('');
+              onNavigate(isExtras ? '/admin/extras' : '/admin/sabores');
+            }}
+          >
+            Ativos <span className="subview-count">{activeList.length}</span>
+          </button>
+          <button
+            type="button"
+            className={`subview-tab ${isInactiveView ? 'active' : ''}`}
+            onClick={() => {
+              setFeedback({ type: '', text: '' });
+              setSearch('');
+              onNavigate(isExtras ? '/admin/extras/inativos' : '/admin/sabores/inativos');
+            }}
+          >
+            Inativos <span className="subview-count">{inactiveList.length}</span>
+          </button>
+        </div>
+
+        {feedback.text && (
+          <div className={feedback.type === 'error' ? 'form-error mb-16' : 'form-success mb-16'}>
+            {feedback.text}
+          </div>
+        )}
+
+        <div className="staff-card">
+          <div className="cashier-search-row">
+            <input
+              type="text"
+              placeholder={
+                isExtras
+                  ? 'Filtrar coberturas e adicionais por nome ou descrição...'
+                  : 'Filtrar sabores por nome ou descrição...'
+              }
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
+
+          <div className="admin-products-list">
+            {filtered.length === 0 ? (
+              <p className="hint-text">
+                {search
+                  ? `Nenhum registro encontrado para "${search}".`
+                  : isInactiveView
+                  ? isExtras
+                    ? 'Nenhum complemento inativo no momento.'
+                    : 'Nenhum sabor inativo no momento.'
+                  : isExtras
+                  ? 'Nenhum complemento/adicional ativo cadastrado ainda.'
+                  : 'Nenhum sabor ativo cadastrado ainda.'}
+              </p>
+            ) : (
+              filtered.map((item) => (
+                <div key={item._id} className={`admin-prod-row ${!item.active ? 'inactive-row' : ''}`}>
+                  <div className="admin-prod-left">
+                    <div className="cat-pos-badge">
+                      {(item.name || '?').trim().charAt(0).toUpperCase()}
+                    </div>
+                    <div>
+                      <div className="admin-prod-title">
+                        <strong>{item.name}</strong>
+                        {isExtras && (
+                          <span className="chip-inline">
+                            {Number(item.additionalPrice || 0) > 0
+                              ? `+${formatBRL(item.additionalPrice)}`
+                              : 'Gratuito'}
+                          </span>
+                        )}
+                        <span className="chip-inline">
+                          {item.productCount || 0} produto(s) vinculado(s)
+                        </span>
+                        {!item.active && <span className="status-tag inactive">Inativo</span>}
+                      </div>
+                      {item.description && <p className="admin-prod-desc">{item.description}</p>}
+                    </div>
+                  </div>
+
+                  <div className="admin-prod-actions">
+                    <button className="btn-secondary" onClick={() => openEditModal(item)}>
+                      Editar
+                    </button>
+                    {!isInactiveView && (
+                      <button
+                        className={item.available ? 'btn-avail-on' : 'btn-avail-off'}
+                        onClick={() => toggleAvailability(item)}
+                      >
+                        {item.available ? 'Disponível' : 'Esgotado'}
+                      </button>
+                    )}
+                    <button
+                      className={isInactiveView ? 'btn-avail-on' : 'btn-ghost'}
+                      onClick={() => toggleActive(item)}
+                    >
+                      {item.active ? 'Inativar' : 'Reativar'}
+                    </button>
+                    <button className="btn-danger-outline" onClick={() => handleDelete(item)}>
+                      Excluir
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      </main>
+
+      {modalOpen && (
+        <div className="modal-backdrop" onClick={() => setModalOpen(false)}>
+          <div className="modal-box" onClick={(e) => e.stopPropagation()}>
+            <button className="modal-close" onClick={() => setModalOpen(false)}>
+              ✕
+            </button>
+            <h3>
+              {editingId
+                ? isExtras
+                  ? 'Editar Complemento / Adicional'
+                  : 'Editar Sabor'
+                : isExtras
+                ? 'Cadastrar Complemento / Adicional'
+                : 'Cadastrar Novo Sabor'}
+            </h3>
+
+            <form onSubmit={handleSave} className="auth-form">
+              <label>
+                {isExtras ? 'Nome do Complemento / Adicional *' : 'Nome do Sabor *'}
+                <input
+                  type="text"
+                  required
+                  maxLength={80}
+                  value={form.name}
+                  onChange={(e) => setForm({ ...form, name: e.target.value })}
+                  placeholder={isExtras ? 'Ex.: Calda de Chocolate, Granola, Leite Ninho' : 'Ex.: Morango, Chocolate Belga, Pistache'}
+                />
+              </label>
+
+              {isExtras && (
+                <label>
+                  Preço Adicional (R$) *
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    required
+                    value={form.additionalPrice}
+                    onChange={(e) => setForm({ ...form, additionalPrice: e.target.value })}
+                    placeholder="0.00 (use 0 para gratuito)"
+                  />
+                </label>
+              )}
+
+              <label>
+                Descrição (opcional)
+                <input
+                  type="text"
+                  value={form.description}
+                  onChange={(e) => setForm({ ...form, description: e.target.value })}
+                  placeholder={
+                    isExtras
+                      ? 'Ex.: Cobertura quente servida por cima'
+                      : 'Ex.: Sabor artesanal sem lactose'
+                  }
+                />
+              </label>
+
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={form.available}
+                  onChange={(e) => setForm({ ...form, available: e.target.checked })}
+                />
+                Disponível para seleção no Totem (desmarque para marcar como Esgotado)
+              </label>
+
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={form.active}
+                  onChange={(e) => setForm({ ...form, active: e.target.checked })}
+                />
+                Ativo no catálogo
+              </label>
+
+              {feedback.type === 'error' && <div className="form-error">{feedback.text}</div>}
+
+              <div className="step-actions">
+                <button type="button" className="btn-ghost" onClick={() => setModalOpen(false)}>
+                  Cancelar
+                </button>
+                <button type="submit" className="btn-primary" disabled={saving}>
+                  {saving
+                    ? 'Salvando...'
+                    : editingId
+                    ? 'Salvar Alterações'
+                    : isExtras
+                    ? 'Cadastrar Adicional'
+                    : 'Cadastrar Sabor'}
                 </button>
               </div>
             </form>
