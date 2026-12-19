@@ -29,6 +29,7 @@ Route::post('/api/orders', [ApiController::class, 'createOrder'])->name('api.ord
 
 // Módulo Caixa — Protegido: caixa, admin, root (RF23-RF27)
 Route::get('/api/cashier/orders', [ApiController::class, 'cashierOrders'])->name('api.cashier.orders');
+Route::post('/api/cashier/orders/scan', [ApiController::class, 'cashierAdvanceByBarcode'])->name('api.cashier.scan');
 Route::post('/api/cashier/orders/{id}/confirm', [ApiController::class, 'cashierConfirmCash'])->name('api.cashier.confirm');
 Route::post('/api/cashier/orders/{id}/cancel', [ApiController::class, 'cashierCancelCash'])->name('api.cashier.cancel');
 Route::post('/api/cashier/orders/{id}/advance', [ApiController::class, 'cashierAdvanceOrder'])->name('api.cashier.advance');

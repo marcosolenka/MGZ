@@ -1234,26 +1234,204 @@ class ApiController
 
         $now = new UTCDateTime();
         if ($order['status'] === 'Em Preparo') {
-            MongoConnection::updateOne(
+            $modified = MongoConnection::updateOne(
                 'Orders',
                 ['_id' => $oid, 'status' => 'Em Preparo'],
                 ['$set' => ['status' => 'Pronto', 'readyAt' => $now, 'lastCalledAt' => $now, 'updatedAt' => $now], '$inc' => ['statusVersion' => 1]]
             );
-            $this->json(['ok' => true, 'status' => 'Pronto']);
+            if ($modified > 0) {
+                $this->logAudit('audit', 'INFO', 'ORDER_ADVANCED', $actor, 'Orders', $id, [
+                    'requestNumber' => (int) ($order['requestNumber'] ?? 0),
+                    'from' => 'Em Preparo',
+                    'to' => 'Pronto',
+                    'trigger' => 'manual',
+                ]);
+            }
+            $this->json(['ok' => true, 'status' => 'Pronto', 'idempotentNoOp' => $modified === 0]);
             return;
         }
 
         if ($order['status'] === 'Pronto') {
-            MongoConnection::updateOne(
+            $modified = MongoConnection::updateOne(
                 'Orders',
                 ['_id' => $oid, 'status' => 'Pronto'],
                 ['$set' => ['status' => 'Entregue', 'doneAt' => $now, 'updatedAt' => $now], '$inc' => ['statusVersion' => 1]]
             );
-            $this->json(['ok' => true, 'status' => 'Entregue']);
+            if ($modified > 0) {
+                $this->logAudit('audit', 'INFO', 'ORDER_ADVANCED', $actor, 'Orders', $id, [
+                    'requestNumber' => (int) ($order['requestNumber'] ?? 0),
+                    'from' => 'Pronto',
+                    'to' => 'Entregue',
+                    'trigger' => 'manual',
+                ]);
+            }
+            $this->json(['ok' => true, 'status' => 'Entregue', 'idempotentNoOp' => $modified === 0]);
             return;
         }
 
         $this->json(['ok' => true, 'status' => $order['status'], 'idempotentNoOp' => true]);
+    }
+
+    /**
+     * RF26 / RN08 / RN13: Avança o status do pedido (Em Preparo -> Pronto -> Entregue)
+     * a partir da leitura do código de barras da comanda ou digitação da senha do dia.
+     */
+    public function cashierAdvanceByBarcode(Request $request): void
+    {
+        $actor = $this->requireRoles(['caixa', 'admin', 'root']);
+        if ($actor === null) {
+            return;
+        }
+
+        $this->expireReadyOrders();
+
+        $body = $this->jsonBody();
+        $code = trim((string) ($body['code'] ?? ''));
+        if ($code === '') {
+            $this->json(['error' => 'Informe o código de barras ou o número da senha.'], 422);
+            return;
+        }
+
+        $order = MongoConnection::findOne('Orders', [
+            'barcode' => new Regex('^' . preg_quote($code, '/') . '$', 'i'),
+        ]);
+
+        // Contingência por digitação da senha numérica do dia (ex.: "12" ou "#012")
+        if ($order === null) {
+            $digits = preg_replace('/^#/', '', $code);
+            if (is_string($digits) && preg_match('/^\d{1,6}$/', $digits) === 1) {
+                $seqNum = (int) ltrim($digits, '0');
+                if ($seqNum > 0) {
+                    $tz = new \DateTimeZone('America/Sao_Paulo');
+                    $todayKey = (new \DateTimeImmutable('now', $tz))->format('Y-m-d');
+                    $order = MongoConnection::findOne(
+                        'Orders',
+                        [
+                            'dailySequenceDate' => $todayKey,
+                            'requestNumber' => $seqNum,
+                        ],
+                        ['sort' => ['createdAt' => -1]]
+                    );
+                }
+            }
+        }
+
+        if ($order === null) {
+            $this->json(['error' => "Nenhum pedido encontrado para o código \"{$code}\"."], 404);
+            return;
+        }
+
+        $orderId = (string) $order['_id'];
+        $oid = new ObjectId($orderId);
+        $ticketLabel = '#' . str_pad((string) ($order['requestNumber'] ?? 0), 3, '0', STR_PAD_LEFT);
+        $status = (string) ($order['status'] ?? '');
+
+        if ($status === 'Pendente') {
+            $this->json([
+                'error' => "A Senha {$ticketLabel} ainda está aguardando pagamento em dinheiro. Confirme o pagamento primeiro.",
+            ], 409);
+            return;
+        }
+
+        if ($status === 'Cancelado') {
+            $this->json([
+                'error' => "A Senha {$ticketLabel} está cancelada e não pode avançar de status.",
+            ], 409);
+            return;
+        }
+
+        if ($status === 'Entregue') {
+            $this->json([
+                'ok' => true,
+                'idempotentNoOp' => true,
+                'orderId' => $orderId,
+                'requestNumber' => (int) ($order['requestNumber'] ?? 0),
+                'barcode' => (string) ($order['barcode'] ?? ''),
+                'previousStatus' => 'Entregue',
+                'status' => 'Entregue',
+                'message' => "A Senha {$ticketLabel} já foi entregue anteriormente.",
+            ]);
+            return;
+        }
+
+        $now = new UTCDateTime();
+
+        if ($status === 'Em Preparo') {
+            $modified = MongoConnection::updateOne(
+                'Orders',
+                ['_id' => $oid, 'status' => 'Em Preparo'],
+                [
+                    '$set' => [
+                        'status' => 'Pronto',
+                        'readyAt' => $now,
+                        'lastCalledAt' => $now,
+                        'updatedAt' => $now,
+                    ],
+                    '$inc' => ['statusVersion' => 1],
+                ]
+            );
+
+            if ($modified > 0) {
+                $this->logAudit('audit', 'INFO', 'ORDER_ADVANCED_BARCODE', $actor, 'Orders', $orderId, [
+                    'requestNumber' => (int) ($order['requestNumber'] ?? 0),
+                    'barcode' => (string) ($order['barcode'] ?? ''),
+                    'from' => 'Em Preparo',
+                    'to' => 'Pronto',
+                    'trigger' => 'barcode_scan',
+                ]);
+            }
+
+            $this->json([
+                'ok' => true,
+                'idempotentNoOp' => $modified === 0,
+                'orderId' => $orderId,
+                'requestNumber' => (int) ($order['requestNumber'] ?? 0),
+                'barcode' => (string) ($order['barcode'] ?? ''),
+                'previousStatus' => 'Em Preparo',
+                'status' => 'Pronto',
+                'message' => "Senha {$ticketLabel} marcada como PRONTA e chamada no Painel de Senhas!",
+            ]);
+            return;
+        }
+
+        if ($status === 'Pronto') {
+            $modified = MongoConnection::updateOne(
+                'Orders',
+                ['_id' => $oid, 'status' => 'Pronto'],
+                [
+                    '$set' => [
+                        'status' => 'Entregue',
+                        'doneAt' => $now,
+                        'updatedAt' => $now,
+                    ],
+                    '$inc' => ['statusVersion' => 1],
+                ]
+            );
+
+            if ($modified > 0) {
+                $this->logAudit('audit', 'INFO', 'ORDER_ADVANCED_BARCODE', $actor, 'Orders', $orderId, [
+                    'requestNumber' => (int) ($order['requestNumber'] ?? 0),
+                    'barcode' => (string) ($order['barcode'] ?? ''),
+                    'from' => 'Pronto',
+                    'to' => 'Entregue',
+                    'trigger' => 'barcode_scan',
+                ]);
+            }
+
+            $this->json([
+                'ok' => true,
+                'idempotentNoOp' => $modified === 0,
+                'orderId' => $orderId,
+                'requestNumber' => (int) ($order['requestNumber'] ?? 0),
+                'barcode' => (string) ($order['barcode'] ?? ''),
+                'previousStatus' => 'Pronto',
+                'status' => 'Entregue',
+                'message' => "Senha {$ticketLabel} marcada como ENTREGUE (baixa concluída)!",
+            ]);
+            return;
+        }
+
+        $this->json(['ok' => true, 'status' => $status, 'idempotentNoOp' => true]);
     }
 
     /**

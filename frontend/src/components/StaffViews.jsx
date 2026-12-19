@@ -2661,8 +2661,10 @@ export function CashierView({ user, branding, onUserUpdated, onNavigate, onLogou
   const [processingModal, setProcessingModal] = useState(false);
   const [reprintingKey, setReprintingKey] = useState('');
   const [recallingId, setRecallingId] = useState('');
+  const [scanningBarcode, setScanningBarcode] = useState(false);
   const [reprintPreview, setReprintPreview] = useState(null);
   const [feedback, setFeedback] = useState({ type: '', text: '' });
+  const barcodeInputRef = useRef(null);
 
   const loadOrders = useCallback(async () => {
     const res = await fetch('/api/cashier/orders');
@@ -2765,6 +2767,40 @@ export function CashierView({ user, branding, onUserUpdated, onNavigate, onLogou
       loadOrders();
     } finally {
       setRecallingId('');
+    }
+  };
+
+  const handleBarcodeScan = async (e) => {
+    e.preventDefault();
+    const code = paidFilter.trim();
+    if (!code || scanningBarcode) return;
+
+    setScanningBarcode(true);
+    setFeedback({ type: '', text: '' });
+    try {
+      const res = await fetch('/api/cashier/orders/scan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setFeedback({
+          type: 'error',
+          text: body.error || 'Não foi possível avançar o pedido pelo código informado.',
+        });
+        return;
+      }
+
+      setFeedback({
+        type: 'success',
+        text: body.message || `Pedido atualizado para ${body.status}.`,
+      });
+      setPaidFilter('');
+      loadOrders();
+    } finally {
+      setScanningBarcode(false);
+      setTimeout(() => barcodeInputRef.current?.focus(), 0);
     }
   };
 
@@ -2886,19 +2922,32 @@ export function CashierView({ user, branding, onUserUpdated, onNavigate, onLogou
               </button>
             </div>
 
-            <div className="cashier-search-row">
+            <form className="cashier-search-row" onSubmit={handleBarcodeScan}>
               <input
+                ref={barcodeInputRef}
                 type="text"
-                placeholder="Buscar pedido pago pela senha ou código de barras..."
+                autoComplete="off"
+                placeholder="Leia o código de barras ou digite a senha e pressione Enter..."
                 value={paidFilter}
                 onChange={(e) => setPaidFilter(e.target.value)}
+                disabled={scanningBarcode}
               />
+              <button
+                type="submit"
+                className="btn-primary"
+                disabled={!paidFilter.trim() || scanningBarcode}
+              >
+                {scanningBarcode ? 'Processando...' : 'Avançar (Enter)'}
+              </button>
               {paidFilter && (
-                <button className="btn-secondary" onClick={() => setPaidFilter('')}>
+                <button type="button" className="btn-secondary" onClick={() => setPaidFilter('')}>
                   Limpar
                 </button>
               )}
-            </div>
+            </form>
+            <p className="hint-text" style={{ marginTop: '-6px', marginBottom: '12px' }}>
+              Leitor de código de barras (RF26): 1ª leitura avança <b>Em Preparo → Pronto</b> (chama no painel); 2ª leitura avança <b>Pronto → Entregue</b>.
+            </p>
 
             {filteredPaid.length === 0 ? (
               <p className="hint-text">Nenhum pedido pago encontrado para este filtro.</p>
@@ -2921,6 +2970,7 @@ export function CashierView({ user, branding, onUserUpdated, onNavigate, onLogou
                     </span>
                   </div>
                   <p className="co-items">{o.items.map((i) => `${i.quantity}x ${i.name}`).join(' • ')}</p>
+                  {o.barcode && <p className="hint-text" style={{ margin: '2px 0 6px' }}>Cód. Barras: <code>{o.barcode}</code></p>}
                   {o.customerCpf && <p className="co-cpf">CPF para NF: {o.customerCpf}</p>}
                   <div className="co-actions wrap">
                     {o.status !== 'Entregue' && (
