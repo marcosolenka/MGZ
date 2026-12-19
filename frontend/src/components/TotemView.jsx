@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
+import TerminalActivationView from './TerminalActivationView.jsx';
 
 const formatBRL = (v) =>
   new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(Number(v || 0));
@@ -22,7 +23,9 @@ const validateCpf = (digits) => {
   return true;
 };
 
-export default function TotemView() {
+export default function TotemView({ branding, onNavigate }) {
+  const [terminalAuth, setTerminalAuth] = useState('checking'); // checking | authorized | unauthorized
+  const [terminalAuthError, setTerminalAuthError] = useState('');
   const [screen, setScreen] = useState('welcome'); // welcome | menu | cart | cpf | payment | success
   const [store, setStore] = useState({
     establishmentName: 'MGZ',
@@ -65,7 +68,25 @@ export default function TotemView() {
     try {
       const url = catId ? `/api/catalog?categoryId=${encodeURIComponent(catId)}` : '/api/catalog';
       const res = await fetch(url);
+      if (res.status === 401 || res.status === 403) {
+        let errMsg = '';
+        try {
+          const errData = await res.json();
+          errMsg = errData?.error || '';
+        } catch {
+          errMsg = '';
+        }
+        setCategories([]);
+        setProducts([]);
+        setCart([]);
+        setCpfDigits('');
+        setTerminalAuthError(errMsg);
+        setTerminalAuth('unauthorized');
+        return;
+      }
       const data = await res.json();
+      setTerminalAuth('authorized');
+      setTerminalAuthError('');
       if (data.store) setStore(data.store);
       if (data.categories) setCategories(data.categories);
       if (data.products) setProducts(data.products);
@@ -141,6 +162,12 @@ export default function TotemView() {
     }
     const handle = setTimeout(async () => {
       const res = await fetch(`/api/search?q=${encodeURIComponent(trimmed)}`);
+      if (res.status === 401 || res.status === 403) {
+        const errData = await res.json().catch(() => ({}));
+        setTerminalAuthError(errData?.error || '');
+        setTerminalAuth('unauthorized');
+        return;
+      }
       const data = await res.json();
       setSearchItems(data.items || []);
     }, 250);
@@ -258,6 +285,14 @@ export default function TotemView() {
       });
       const data = await res.json();
 
+      if (res.status === 401 || res.status === 403) {
+        setCart([]);
+        setCpfDigits('');
+        setTerminalAuthError(data.error || 'Terminal não autorizado.');
+        setTerminalAuth('unauthorized');
+        return;
+      }
+
       if (res.status === 409 && data.code === 'STOCK_UNAVAILABLE') {
         const badIndexes = new Set((data.unavailableItems || []).map((u) => u.index));
         setCart((prev) => prev.filter((_, idx) => !badIndexes.has(idx)));
@@ -281,6 +316,27 @@ export default function TotemView() {
       setSubmitting(false);
     }
   };
+
+  if (terminalAuth === 'checking') {
+    return <div className="auth-page">Verificando autorização do terminal...</div>;
+  }
+
+  if (terminalAuth === 'unauthorized') {
+    return (
+      <TerminalActivationView
+        scope="totem"
+        branding={branding}
+        initialError={terminalAuthError}
+        onActivated={() => {
+          setTerminalAuthError('');
+          setTerminalAuth('checking');
+          setScreen('welcome');
+          loadCatalog('');
+        }}
+        onNavigate={onNavigate}
+      />
+    );
+  }
 
   // ==================== TELA INICIAL DO TOTEM ====================
   if (screen === 'welcome') {

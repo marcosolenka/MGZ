@@ -60,11 +60,11 @@ export default function App() {
   };
 
   if (path === '/kds') {
-    return <KdsView onNavigate={navigate} />;
+    return <KdsView branding={branding} onNavigate={navigate} />;
   }
 
   if (path === '/painel') {
-    return <PanelView onNavigate={navigate} />;
+    return <PanelView branding={branding} onNavigate={navigate} />;
   }
 
   if (path === '/login') {
@@ -159,5 +159,5 @@ export default function App() {
     );
   }
 
-  return <TotemView />;
+  return <TotemView branding={branding} onNavigate={navigate} />;
 }

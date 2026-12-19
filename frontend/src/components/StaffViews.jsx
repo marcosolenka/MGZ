@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
+import TerminalActivationView from './TerminalActivationView.jsx';
 
 const formatBRL = (v) =>
   new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(Number(v || 0));
@@ -2606,6 +2607,19 @@ export function RootView({ user, branding, onBrandingUpdated, onUserUpdated, onN
   const [savingAgent, setSavingAgent] = useState(false);
   const [revealedKey, setRevealedKey] = useState(null); // { agentId, apiKey }
 
+  // RF33 / RF41 / RN09: Gestão de terminais (Totem, Painel de Senhas, KDS)
+  const [terminalModalOpen, setTerminalModalOpen] = useState(false);
+  const [editingTerminalId, setEditingTerminalId] = useState(null);
+  const [terminalForm, setTerminalForm] = useState({
+    name: '',
+    scope: 'totem',
+    allowedIp: '',
+    active: true,
+  });
+  const [savingTerminal, setSavingTerminal] = useState(false);
+  const [terminalMsg, setTerminalMsg] = useState({ type: '', text: '' });
+  const [revealedTerminalKey, setRevealedTerminalKey] = useState(null); // { name, scope, apiKey }
+
   const [logsData, setLogsData] = useState({ counts: null, logs: [] });
   const [logsLoading, setLogsLoading] = useState(false);
   const [logFilters, setLogFilters] = useState({
@@ -2786,6 +2800,128 @@ export function RootView({ user, branding, onBrandingUpdated, onUserUpdated, onN
   };
 
   const activePrintAgents = (diag?.printAgents || []).filter((a) => a.active);
+  const activeTerminals = (diag?.terminals || []).filter((t) => Boolean(t.active));
+
+  const terminalScopeLabel = (scope) => {
+    if (scope === 'totem') return 'Totem de Autoatendimento';
+    if (scope === 'painel_senhas' || scope === 'password_panel') return 'Painel de Senhas';
+    if (scope === 'kds' || scope === 'kitchen_kds') return 'Tela da Cozinha (KDS)';
+    return scope || '—';
+  };
+
+  const openCreateTerminalModal = () => {
+    setEditingTerminalId(null);
+    setTerminalMsg({ type: '', text: '' });
+    setTerminalForm({
+      name: '',
+      scope: 'totem',
+      allowedIp: '',
+      active: true,
+    });
+    setTerminalModalOpen(true);
+  };
+
+  const openEditTerminalModal = (term) => {
+    setEditingTerminalId(term._id);
+    setTerminalMsg({ type: '', text: '' });
+    setTerminalForm({
+      name: term.name || '',
+      scope: term.scope || term.type || 'totem',
+      allowedIp: term.allowedIp || '',
+      active: Boolean(term.active),
+    });
+    setTerminalModalOpen(true);
+  };
+
+  const handleSaveTerminal = async (e) => {
+    e.preventDefault();
+    setSavingTerminal(true);
+    setTerminalMsg({ type: '', text: '' });
+    try {
+      const url = editingTerminalId ? `/api/root/terminals/${editingTerminalId}` : '/api/root/terminals';
+      const method = editingTerminalId ? 'PUT' : 'POST';
+      const res = await fetch(url, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(terminalForm),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setTerminalMsg({ type: 'error', text: data.error || 'Erro ao salvar terminal.' });
+        return;
+      }
+      setTerminalModalOpen(false);
+      if (data.apiKey) {
+        setRevealedTerminalKey({
+          name: data.terminal?.name || terminalForm.name,
+          scope: data.terminal?.scope || terminalForm.scope,
+          apiKey: data.apiKey,
+        });
+      }
+      setTerminalMsg({
+        type: 'success',
+        text: editingTerminalId ? 'Terminal atualizado com sucesso.' : 'Terminal cadastrado e chave gerada com sucesso.',
+      });
+      loadRoot();
+    } finally {
+      setSavingTerminal(false);
+    }
+  };
+
+  const handleRotateTerminalKey = async (term) => {
+    if (!window.confirm(`Rotacionar a chave do terminal "${term.name}"? A chave anterior será bloqueada imediatamente.`)) {
+      return;
+    }
+    setTerminalMsg({ type: '', text: '' });
+    const res = await fetch(`/api/root/terminals/${term._id}/rotate-key`, { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok) {
+      setTerminalMsg({ type: 'error', text: data.error || 'Falha ao rotacionar chave do terminal.' });
+      return;
+    }
+    setRevealedTerminalKey({ name: data.name || term.name, scope: data.scope || term.scope, apiKey: data.apiKey });
+    setTerminalMsg({
+      type: 'success',
+      text: `Nova chave gerada para "${term.name}". Dispositivos com a chave anterior foram desconectados.`,
+    });
+    loadRoot();
+  };
+
+  const handleToggleTerminalActive = async (term) => {
+    const nextActive = !term.active;
+    if (!nextActive && !window.confirm(`Revogar acesso do terminal "${term.name}"? O dispositivo será bloqueado imediatamente.`)) {
+      return;
+    }
+    setTerminalMsg({ type: '', text: '' });
+    const res = await fetch(`/api/root/terminals/${term._id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ active: nextActive }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setTerminalMsg({ type: 'error', text: data.error || 'Erro ao alterar status do terminal.' });
+      return;
+    }
+    setTerminalMsg({
+      type: 'success',
+      text: nextActive ? `Terminal "${term.name}" reativado.` : `Acesso do terminal "${term.name}" revogado imediatamente.`,
+    });
+    loadRoot();
+  };
+
+  const handleDeleteTerminal = async (term) => {
+    if (!window.confirm(`Excluir permanentemente o terminal "${term.name}"?`)) return;
+    setTerminalMsg({ type: '', text: '' });
+    const res = await fetch(`/api/root/terminals/${term._id}`, { method: 'DELETE' });
+    const data = await res.json();
+    if (!res.ok) {
+      setTerminalMsg({ type: 'error', text: data.error || 'Erro ao excluir terminal.' });
+      return;
+    }
+    setTerminalMsg({ type: 'success', text: `Terminal "${term.name}" excluído permanentemente.` });
+    loadRoot();
+  };
   const queuesForAgent = (agentId) => {
     const ag = activePrintAgents.find((a) => a.agentId === agentId);
     return ag?.queues || [];
@@ -2987,6 +3123,18 @@ export function RootView({ user, branding, onBrandingUpdated, onUserUpdated, onN
           </button>
           <button
             type="button"
+            className={`subview-tab ${rootTab === 'terminals' ? 'active' : ''}`}
+            onClick={() => {
+              setRootTab('terminals');
+              setTerminalMsg({ type: '', text: '' });
+              loadRoot();
+            }}
+          >
+            Terminais (Totem / KDS / Painel)
+            <span className="subview-count">{activeTerminals.length}</span>
+          </button>
+          <button
+            type="button"
             className={`subview-tab ${rootTab === 'printing' ? 'active' : ''}`}
             onClick={() => {
               setRootTab('printing');
@@ -3175,6 +3323,188 @@ export function RootView({ user, branding, onBrandingUpdated, onUserUpdated, onN
           </div>
         </div>
           </>
+        )}
+
+        {rootTab === 'terminals' && (
+          <div className="staff-card">
+            <div className="card-header-row">
+              <div>
+                <h3>Chaves e Pareamento de Terminais (RF33 / RF41 / RN09)</h3>
+                <p className="hint-text">
+                  Cadastre chaves com escopo restrito para autorizar cada Totem, Painel de Senhas ou Tela da Cozinha (KDS).
+                  Ao revogar ou rotacionar uma chave, o dispositivo perde o acesso imediatamente e volta para a tela de ativação.
+                </p>
+              </div>
+              <button type="button" className="btn-primary" onClick={openCreateTerminalModal}>
+                + Cadastrar Terminal
+              </button>
+            </div>
+
+            {terminalMsg.text && (
+              <div className={terminalMsg.type === 'error' ? 'form-error mb-16' : 'form-success mb-16'}>
+                {terminalMsg.text}
+              </div>
+            )}
+
+            {revealedTerminalKey && (
+              <div className="apikey-reveal-box">
+                <div className="co-head">
+                  <strong>
+                    Chave gerada para {revealedTerminalKey.name} ({terminalScopeLabel(revealedTerminalKey.scope)})
+                  </strong>
+                  <button type="button" className="btn-ghost" onClick={() => setRevealedTerminalKey(null)}>
+                    Fechar
+                  </button>
+                </div>
+                <code className="apikey-code">{revealedTerminalKey.apiKey}</code>
+                <div className="apikey-actions">
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => navigator.clipboard?.writeText(revealedTerminalKey.apiKey)}
+                  >
+                    Copiar Chave
+                  </button>
+                  <span className="hint-text">
+                    Salve esta chave agora — por segurança (RN09) ela é armazenada com hash e não será exibida novamente.
+                  </span>
+                </div>
+              </div>
+            )}
+
+            <div className="agents-list">
+              {(diag?.terminals || []).map((term) => {
+                const scopeVal = term.scope || term.type || 'totem';
+                return (
+                  <div key={term._id} className={`agent-card ${!term.active ? 'inactive-row' : ''}`}>
+                    <div className="co-head">
+                      <div>
+                        <strong>{term.name}</strong>{' '}
+                        <span className="chip-inline">{terminalScopeLabel(scopeVal)}</span>
+                        {!term.active && <span className="status-tag inactive">Revogado</span>}
+                      </div>
+                      <span className={`log-level ${term.active ? 'level-info' : 'level-error'}`}>
+                        {term.active ? 'ATIVO' : 'REVOGADO'}
+                      </span>
+                    </div>
+                    <div className="agent-meta">
+                      Escopo: <code>{scopeVal}</code>
+                      {term.allowedIp ? ` • IP/Rede: ${term.allowedIp}` : ' • IP/Rede: Qualquer (LAN ou Público)'}
+                      {' • '}Último uso:{' '}
+                      {term.lastSeenAt
+                        ? new Date(term.lastSeenAt).toLocaleString('pt-BR', {
+                            day: '2-digit',
+                            month: '2-digit',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })
+                        : 'Ainda não ativado'}
+                    </div>
+
+                    <div className="co-actions wrap">
+                      <button type="button" className="btn-secondary" onClick={() => openEditTerminalModal(term)}>
+                        Editar
+                      </button>
+                      <button type="button" className="btn-reprint" onClick={() => handleRotateTerminalKey(term)}>
+                        🔑 Rotacionar Chave
+                      </button>
+                      <button
+                        type="button"
+                        className={term.active ? 'btn-ghost' : 'btn-avail-on'}
+                        onClick={() => handleToggleTerminalActive(term)}
+                      >
+                        {term.active ? 'Revogar Acesso' : 'Reativar'}
+                      </button>
+                      <button type="button" className="btn-danger-outline" onClick={() => handleDeleteTerminal(term)}>
+                        Excluir
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+              {(diag?.terminals || []).length === 0 && (
+                <p className="hint-text">
+                  Nenhum terminal autorizado ainda. Cadastre um terminal acima ou abra `/`, `/kds` ou `/painel` e use a aba &quot;Parear com Root&quot;.
+                </p>
+              )}
+            </div>
+          </div>
+        )}
+
+        {terminalModalOpen && (
+          <div className="modal-backdrop" onClick={() => !savingTerminal && setTerminalModalOpen(false)}>
+            <div className="modal-box" onClick={(e) => e.stopPropagation()}>
+              <button
+                className="modal-close"
+                disabled={savingTerminal}
+                onClick={() => setTerminalModalOpen(false)}
+              >
+                ✕
+              </button>
+              <h3>{editingTerminalId ? 'Editar Terminal' : 'Cadastrar Novo Terminal'}</h3>
+
+              <form onSubmit={handleSaveTerminal} className="auth-form">
+                <label>
+                  Nome do Dispositivo / Terminal *
+                  <input
+                    type="text"
+                    required
+                    value={terminalForm.name}
+                    onChange={(e) => setTerminalForm({ ...terminalForm, name: e.target.value })}
+                    placeholder="Ex.: Totem Entrada 01, TV Salão, Tablet Cozinha"
+                  />
+                </label>
+
+                <label>
+                  Escopo / Tipo de Tela *
+                  <select
+                    required
+                    value={terminalForm.scope}
+                    onChange={(e) => setTerminalForm({ ...terminalForm, scope: e.target.value })}
+                  >
+                    <option value="totem">Totem de Autoatendimento (totem)</option>
+                    <option value="painel_senhas">Painel de Senhas (painel_senhas)</option>
+                    <option value="kds">Tela da Cozinha — KDS (kds)</option>
+                  </select>
+                </label>
+
+                <label>
+                  Restrição Opcional por IP / Faixa CIDR (separados por vírgula)
+                  <input
+                    type="text"
+                    value={terminalForm.allowedIp}
+                    onChange={(e) => setTerminalForm({ ...terminalForm, allowedIp: e.target.value })}
+                    placeholder="Deixe vazio para qualquer IP, ou ex.: 192.168.1.0/24, 200.10.20.30"
+                  />
+                </label>
+
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={terminalForm.active}
+                    onChange={(e) => setTerminalForm({ ...terminalForm, active: e.target.checked })}
+                  />
+                  Terminal ativo (desmarcar revoga acesso imediatamente)
+                </label>
+
+                {terminalMsg.type === 'error' && <div className="form-error">{terminalMsg.text}</div>}
+
+                <div className="step-actions">
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    disabled={savingTerminal}
+                    onClick={() => setTerminalModalOpen(false)}
+                  >
+                    Cancelar
+                  </button>
+                  <button type="submit" className="btn-primary" disabled={savingTerminal}>
+                    {savingTerminal ? 'Salvando...' : editingTerminalId ? 'Salvar Alterações' : 'Cadastrar e Gerar Chave'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
         )}
 
         {rootTab === 'printing' && (() => {
@@ -3706,30 +4036,79 @@ export function RootView({ user, branding, onBrandingUpdated, onUserUpdated, onN
   );
 }
 
-// ==================== TELA DA COZINHA — KDS (RF37-RF39, RNF09) ====================
-export function KdsView({ onNavigate }) {
+// ==================== TELA DA COZINHA — KDS (RF37-RF39, RF41, RNF09) ====================
+export function KdsView({ branding, onNavigate }) {
+  const [terminalAuth, setTerminalAuth] = useState('checking'); // checking | authorized | unauthorized
+  const [terminalAuthError, setTerminalAuthError] = useState('');
   const [kds, setKds] = useState({ kitchenOutputMode: 'Híbrido', activeQueue: [], recentHistory: [] });
 
   const loadKds = useCallback(async () => {
     const res = await fetch('/api/kds');
-    if (res.ok) setKds(await res.json());
+    if (res.status === 401 || res.status === 403) {
+      const errData = await res.json().catch(() => ({}));
+      setKds({ kitchenOutputMode: 'Híbrido', activeQueue: [], recentHistory: [] });
+      setTerminalAuthError(errData?.error || '');
+      setTerminalAuth('unauthorized');
+      return;
+    }
+    if (res.ok) {
+      setTerminalAuth('authorized');
+      setTerminalAuthError('');
+      setKds(await res.json());
+    }
   }, []);
 
   useEffect(() => {
     loadKds();
-    const id = setInterval(loadKds, 5000);
-    return () => clearInterval(id);
   }, [loadKds]);
 
+  useEffect(() => {
+    if (terminalAuth !== 'authorized') return;
+    const id = setInterval(loadKds, 5000);
+    return () => clearInterval(id);
+  }, [terminalAuth, loadKds]);
+
   const markReady = async (id) => {
-    await fetch(`/api/kds/${id}/ready`, { method: 'POST' });
+    const res = await fetch(`/api/kds/${id}/ready`, { method: 'POST' });
+    if (res.status === 401 || res.status === 403) {
+      const errData = await res.json().catch(() => ({}));
+      setTerminalAuthError(errData?.error || '');
+      setTerminalAuth('unauthorized');
+      return;
+    }
     loadKds();
   };
 
   const reopen = async (id) => {
-    await fetch(`/api/kds/${id}/reopen`, { method: 'POST' });
+    const res = await fetch(`/api/kds/${id}/reopen`, { method: 'POST' });
+    if (res.status === 401 || res.status === 403) {
+      const errData = await res.json().catch(() => ({}));
+      setTerminalAuthError(errData?.error || '');
+      setTerminalAuth('unauthorized');
+      return;
+    }
     loadKds();
   };
+
+  if (terminalAuth === 'checking') {
+    return <div className="auth-page">Verificando autorização da Tela da Cozinha (KDS)...</div>;
+  }
+
+  if (terminalAuth === 'unauthorized') {
+    return (
+      <TerminalActivationView
+        scope="kds"
+        branding={branding}
+        initialError={terminalAuthError}
+        onActivated={() => {
+          setTerminalAuthError('');
+          setTerminalAuth('checking');
+          loadKds();
+        }}
+        onNavigate={onNavigate}
+      />
+    );
+  }
 
   return (
     <div className="kds-fullscreen">
@@ -3792,20 +4171,57 @@ export function KdsView({ onNavigate }) {
   );
 }
 
-// ==================== PAINEL DE SENHAS — TV SALÃO (RF28, RF29, RNF06) ====================
-export function PanelView({ onNavigate }) {
+// ==================== PAINEL DE SENHAS — TV SALÃO (RF28, RF29, RF41, RNF06) ====================
+export function PanelView({ branding, onNavigate }) {
+  const [terminalAuth, setTerminalAuth] = useState('checking'); // checking | authorized | unauthorized
+  const [terminalAuthError, setTerminalAuthError] = useState('');
   const [panel, setPanel] = useState(null);
 
   const loadPanel = useCallback(async () => {
     const res = await fetch('/api/panel');
-    if (res.ok) setPanel(await res.json());
+    if (res.status === 401 || res.status === 403) {
+      const errData = await res.json().catch(() => ({}));
+      setPanel(null);
+      setTerminalAuthError(errData?.error || '');
+      setTerminalAuth('unauthorized');
+      return;
+    }
+    if (res.ok) {
+      setTerminalAuth('authorized');
+      setTerminalAuthError('');
+      setPanel(await res.json());
+    }
   }, []);
 
   useEffect(() => {
     loadPanel();
+  }, [loadPanel]);
+
+  useEffect(() => {
+    if (terminalAuth !== 'authorized') return;
     const id = setInterval(loadPanel, 5000);
     return () => clearInterval(id);
-  }, [loadPanel]);
+  }, [terminalAuth, loadPanel]);
+
+  if (terminalAuth === 'checking') {
+    return <div className="auth-page">Verificando autorização do Painel de Senhas...</div>;
+  }
+
+  if (terminalAuth === 'unauthorized') {
+    return (
+      <TerminalActivationView
+        scope="painel_senhas"
+        branding={branding}
+        initialError={terminalAuthError}
+        onActivated={() => {
+          setTerminalAuthError('');
+          setTerminalAuth('checking');
+          loadPanel();
+        }}
+        onNavigate={onNavigate}
+      />
+    );
+  }
 
   return (
     <div className="panel-fullscreen">

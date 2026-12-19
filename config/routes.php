@@ -17,6 +17,11 @@ Route::post('/api/auth/logout', [ApiController::class, 'logout'])->name('api.aut
 Route::get('/api/auth/me', [ApiController::class, 'me'])->name('api.auth.me');
 Route::put('/api/auth/profile', [ApiController::class, 'updateOwnProfile'])->name('api.auth.profile');
 
+// Ativação / Pareamento de Terminais (RF41 / RNF04 / RN09)
+Route::get('/api/terminals/status', [ApiController::class, 'terminalStatus'])->name('api.terminals.status');
+Route::post('/api/terminals/activate', [ApiController::class, 'terminalActivate'])->name('api.terminals.activate');
+Route::post('/api/terminals/deactivate', [ApiController::class, 'terminalDeactivate'])->name('api.terminals.deactivate');
+
 // Módulo Cliente — Totem & Busca (RF01-RF11, RF40)
 Route::get('/api/catalog', [ApiController::class, 'catalog'])->name('api.catalog');
 Route::get('/api/search', [ApiController::class, 'search'])->name('api.search');
@@ -68,6 +73,11 @@ Route::put('/api/root/print-agents/{id}', [ApiController::class, 'rootUpdatePrin
 Route::post('/api/root/print-agents/{id}/rotate-key', [ApiController::class, 'rootRotatePrintAgentKey'])->name('api.root.print-agents.rotate');
 Route::post('/api/root/print-routing', [ApiController::class, 'rootUpdatePrintRouting'])->name('api.root.print-routing');
 Route::post('/api/root/print-test', [ApiController::class, 'rootTestPrint'])->name('api.root.print-test');
+Route::get('/api/root/terminals', [ApiController::class, 'rootTerminals'])->name('api.root.terminals');
+Route::post('/api/root/terminals', [ApiController::class, 'rootCreateTerminal'])->name('api.root.terminals.create');
+Route::put('/api/root/terminals/{id}', [ApiController::class, 'rootUpdateTerminal'])->name('api.root.terminals.update');
+Route::post('/api/root/terminals/{id}/rotate-key', [ApiController::class, 'rootRotateTerminalKey'])->name('api.root.terminals.rotate');
+Route::delete('/api/root/terminals/{id}', [ApiController::class, 'rootDeleteTerminal'])->name('api.root.terminals.delete');
 
 // Agentes Locais de Impressão — Heartbeat autenticado por agentId + API Key (RF32 / RNF04)
 Route::post('/api/print-agents/heartbeat', [ApiController::class, 'printAgentHeartbeat'])->name('api.print-agents.heartbeat');

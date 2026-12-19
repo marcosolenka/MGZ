@@ -87,6 +87,10 @@ MongoConnection::createIndexes('PrintAgents', [
 MongoConnection::createIndexes('PrintJobs', [
     ['key' => ['agentId' => 1, 'status' => 1, 'createdAt' => 1], 'name' => 'idx_agent_queue'],
 ]);
+MongoConnection::createIndexes('Terminals', [
+    ['key' => ['apiKeyHash' => 1], 'name' => 'uniq_terminal_api_key_hash', 'unique' => true],
+    ['key' => ['scope' => 1, 'active' => 1], 'name' => 'idx_terminal_scope_active'],
+]);
 
 echo "[MongoDB] Bootstrap mínimo concluído: 1 usuário root ('{$rootUser}'), 1 SystemSettings limpo e índices criados.\n";
 echo "[MongoDB] Demais coleções zeradas (sem categorias, produtos, sabores, extras, pedidos, terminais ou agentes pré-cadastrados).\n";

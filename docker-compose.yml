@@ -7,7 +7,7 @@ x-logging: &default-logging
 services:
   web:
     image: nginx:1.30-alpine
-    container_name: mgz_nginx
+    container_name: ${COMPOSE_PROJECT_NAME:-mgz}_nginx
     working_dir: /var/www
     volumes:
       - .:/var/www
@@ -28,7 +28,7 @@ services:
       context: ./frontend
       dockerfile: Dockerfile
       target: dev
-    container_name: mgz_frontend
+    container_name: ${COMPOSE_PROJECT_NAME:-mgz}_frontend
     working_dir: /app
     volumes:
       - ./frontend:/app
@@ -47,7 +47,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: mgz_php
+    container_name: ${COMPOSE_PROJECT_NAME:-mgz}_php
     working_dir: /var/www
     env_file:
       - path: .env
@@ -72,7 +72,7 @@ services:
 
   mongodb:
     image: mongo:7.0
-    container_name: mgz_mongodb
+    container_name: ${COMPOSE_PROJECT_NAME:-mgz}_mongodb
     command: ["mongod", "--wiredTigerCacheSizeGB", "0.25", "--quiet"]
     env_file:
       - path: .env
@@ -82,7 +82,7 @@ services:
       MONGO_INITDB_ROOT_PASSWORD: "${MONGO_PASSWORD}"
       MONGO_INITDB_DATABASE: "${MONGO_DATABASE}"
     ports:
-      - "127.0.0.1:27017:27017"
+      - "127.0.0.1:${MONGO_HOST_PORT:-27017}:27017"
     volumes:
       - mongodata:/data/db
     networks:
@@ -99,7 +99,7 @@ services:
 
   redis:
     image: redis:7.4-alpine
-    container_name: mgz_redis
+    container_name: ${COMPOSE_PROJECT_NAME:-mgz}_redis
     command:
       - "redis-server"
       - "--appendonly"
@@ -111,7 +111,7 @@ services:
       - "--maxmemory-policy"
       - "allkeys-lru"
     ports:
-      - "127.0.0.1:6379:6379"
+      - "127.0.0.1:${REDIS_HOST_PORT:-6379}:6379"
     volumes:
       - redisdata:/data
     networks:
@@ -127,7 +127,7 @@ services:
 
   elasticsearch:
     image: docker.elastic.co/elasticsearch/elasticsearch:8.19.0
-    container_name: mgz_elasticsearch
+    container_name: ${COMPOSE_PROJECT_NAME:-mgz}_elasticsearch
     environment:
       - discovery.type=single-node
       - xpack.security.enabled=false
@@ -135,7 +135,7 @@ services:
       - indices.memory.index_buffer_size=10%
       - ES_JAVA_OPTS=-Xms192m -Xmx256m
     ports:
-      - "127.0.0.1:9200:9200"
+      - "127.0.0.1:${ELASTICSEARCH_HOST_PORT:-9200}:9200"
     volumes:
       - esdata:/usr/share/elasticsearch/data
     networks:

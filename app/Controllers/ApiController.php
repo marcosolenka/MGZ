@@ -71,6 +71,260 @@ class ApiController
     }
 
     /**
+     * @return array<int, string>
+     */
+    private function validTerminalScopes(): array
+    {
+        return ['totem', 'painel_senhas', 'kds'];
+    }
+
+    private function normalizeTerminalScope(string $scope): string
+    {
+        $s = strtolower(trim($scope));
+        if ($s === 'password_panel' || $s === 'panel' || $s === 'painel') {
+            return 'painel_senhas';
+        }
+        if ($s === 'kitchen_kds' || $s === 'kitchen' || $s === 'cozinha') {
+            return 'kds';
+        }
+        return $s;
+    }
+
+    private function terminalScopeLabel(string $scope): string
+    {
+        return match ($scope) {
+            'totem' => 'Totem de Autoatendimento',
+            'painel_senhas' => 'Painel de Senhas',
+            'kds' => 'Tela da Cozinha (KDS)',
+            default => $scope,
+        };
+    }
+
+    private function terminalCookieName(string $scope): string
+    {
+        return 'mgz_term_' . $scope;
+    }
+
+    private function isHttpsRequest(): bool
+    {
+        if (!empty($_SERVER['HTTPS']) && strtolower((string) $_SERVER['HTTPS']) !== 'off') {
+            return true;
+        }
+        $proto = strtolower((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? ''));
+        if ($proto === 'https') {
+            return true;
+        }
+        $cfVisitor = (string) ($_SERVER['HTTP_CF_VISITOR'] ?? '');
+        return str_contains($cfVisitor, '"https"');
+    }
+
+    private function setTerminalCookie(string $scope, string $rawKey): void
+    {
+        setcookie($this->terminalCookieName($scope), $rawKey, [
+            'expires' => time() + (365 * 24 * 60 * 60),
+            'path' => '/',
+            'secure' => $this->isHttpsRequest(),
+            'httponly' => true,
+            'samesite' => 'Lax',
+        ]);
+    }
+
+    private function clearTerminalCookie(string $scope): void
+    {
+        setcookie($this->terminalCookieName($scope), '', [
+            'expires' => time() - 3600,
+            'path' => '/',
+            'secure' => $this->isHttpsRequest(),
+            'httponly' => true,
+            'samesite' => 'Lax',
+        ]);
+    }
+
+    private function getClientIp(): string
+    {
+        $cfIp = trim((string) ($_SERVER['HTTP_CF_CONNECTING_IP'] ?? ''));
+        if ($cfIp !== '') {
+            return $cfIp;
+        }
+        $xff = trim((string) ($_SERVER['HTTP_X_FORWARDED_FOR'] ?? ''));
+        if ($xff !== '') {
+            $parts = explode(',', $xff);
+            $first = trim($parts[0]);
+            if ($first !== '') {
+                return $first;
+            }
+        }
+        return trim((string) ($_SERVER['REMOTE_ADDR'] ?? ''));
+    }
+
+    private function isIpAllowed(string $clientIp, string $allowedConfig): bool
+    {
+        $config = trim($allowedConfig);
+        if ($config === '') {
+            return true;
+        }
+        if ($clientIp === '') {
+            return false;
+        }
+
+        $entries = array_filter(array_map('trim', explode(',', $config)), static fn (string $v): bool => $v !== '');
+        foreach ($entries as $entry) {
+            if ($entry === $clientIp) {
+                return true;
+            }
+            if (str_contains($entry, '/')) {
+                [$subnet, $bitsRaw] = array_pad(explode('/', $entry, 2), 2, '');
+                $bits = (int) $bitsRaw;
+                $ipLong = ip2long($clientIp);
+                $subnetLong = ip2long($subnet);
+                if ($ipLong !== false && $subnetLong !== false && $bits >= 0 && $bits <= 32) {
+                    $mask = $bits === 0 ? 0 : (~((1 << (32 - $bits)) - 1));
+                    if (($ipLong & $mask) === ($subnetLong & $mask)) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private function isRateLimited(string $bucket, int $maxAttempts, int $windowSeconds): bool
+    {
+        try {
+            $redis = RedisConnection::getClient();
+            if ($redis === null) {
+                return false;
+            }
+            $key = 'ratelimit:' . $bucket;
+            $count = (int) $redis->get($key);
+            return $count >= $maxAttempts;
+        } catch (Throwable) {
+            return false;
+        }
+    }
+
+    private function recordRateLimitFailure(string $bucket, int $windowSeconds): void
+    {
+        try {
+            $redis = RedisConnection::getClient();
+            if ($redis === null) {
+                return;
+            }
+            $key = 'ratelimit:' . $bucket;
+            $val = (int) $redis->incr($key);
+            if ($val === 1) {
+                $redis->expire($key, $windowSeconds);
+            }
+        } catch (Throwable) {
+            // Não interrompe fluxo em caso de falha do Redis
+        }
+    }
+
+    private function clearRateLimit(string $bucket): void
+    {
+        try {
+            $redis = RedisConnection::getClient();
+            if ($redis !== null) {
+                $redis->del('ratelimit:' . $bucket);
+            }
+        } catch (Throwable) {
+            // Ignora
+        }
+    }
+
+    private function generateTerminalKey(string $scope): string
+    {
+        $prefix = match ($scope) {
+            'totem' => 'totem',
+            'painel_senhas' => 'painel',
+            'kds' => 'kds',
+            default => 'term',
+        };
+        return 'mgz_' . $prefix . '_' . bin2hex(random_bytes(20));
+    }
+
+    /**
+     * RNF04 / RN09 / RF41: Valida credencial de terminal com escopo restrito (cookie HttpOnly ou X-Terminal-Key).
+     *
+     * @return array<string, mixed>|null
+     */
+    private function requireTerminalScope(string $requiredScope, bool $allowAdminSession = false): ?array
+    {
+        if ($allowAdminSession) {
+            $user = $this->currentAuthUser();
+            if ($user !== null && in_array($user['role'], ['admin', 'root'], true)) {
+                return ['_id' => 'staff:' . $user['id'], 'name' => $user['name'], 'scope' => $requiredScope];
+            }
+        }
+
+        $headerKey = trim((string) ($_SERVER['HTTP_X_TERMINAL_KEY'] ?? ''));
+        $cookieName = $this->terminalCookieName($requiredScope);
+        $cookieKey = trim((string) ($_COOKIE[$cookieName] ?? ''));
+        $rawKey = $headerKey !== '' ? $headerKey : $cookieKey;
+
+        if ($rawKey === '') {
+            $this->json([
+                'error' => 'Terminal não autorizado. Realize a ativação deste dispositivo com uma chave válida.',
+                'code' => 'TERMINAL_AUTH_REQUIRED',
+                'requiredScope' => $requiredScope,
+            ], 401);
+            return null;
+        }
+
+        $keyHash = hash('sha256', $rawKey);
+        $terminal = MongoConnection::findOne('Terminals', ['apiKeyHash' => $keyHash, 'active' => true]);
+        if ($terminal === null) {
+            if ($cookieKey !== '') {
+                $this->clearTerminalCookie($requiredScope);
+            }
+            $this->json([
+                'error' => 'Credencial de terminal inválida, rotacionada ou revogada.',
+                'code' => 'TERMINAL_AUTH_REQUIRED',
+                'requiredScope' => $requiredScope,
+            ], 401);
+            return null;
+        }
+
+        $terminalScope = $this->normalizeTerminalScope((string) ($terminal['scope'] ?? $terminal['type'] ?? ''));
+        if ($terminalScope !== $requiredScope) {
+            $this->json([
+                'error' => 'Esta credencial não possui permissão para este tipo de terminal.',
+                'code' => 'TERMINAL_SCOPE_MISMATCH',
+                'requiredScope' => $requiredScope,
+            ], 403);
+            return null;
+        }
+
+        $allowedIp = trim((string) ($terminal['allowedIp'] ?? ''));
+        if ($allowedIp !== '' && !$this->isIpAllowed($this->getClientIp(), $allowedIp)) {
+            $this->json([
+                'error' => 'Acesso negado: o IP atual não está autorizado para este terminal.',
+                'code' => 'TERMINAL_IP_DENIED',
+                'requiredScope' => $requiredScope,
+            ], 403);
+            return null;
+        }
+
+        // Atualiza lastSeenAt no máximo 1x por minuto para evitar escritas excessivas durante polling
+        $lastSeenIso = isset($terminal['lastSeenAt']) ? (string) $terminal['lastSeenAt'] : '';
+        $lastSeenTs = $lastSeenIso !== '' ? strtotime($lastSeenIso) : false;
+        if ($lastSeenTs === false || (time() - $lastSeenTs) >= 60) {
+            try {
+                MongoConnection::updateOne(
+                    'Terminals',
+                    ['_id' => new ObjectId((string) $terminal['_id'])],
+                    ['$set' => ['lastSeenAt' => new UTCDateTime()]]
+                );
+            } catch (Throwable) {
+                // Não interrompe operação do terminal
+            }
+        }
+
+        return $terminal;
+    }
+
+    /**
      * RNF08: Registra trilha de auditoria sem expor senhas, tokens ou CPF.
      *
      * @param array<string, mixed> $details
@@ -163,6 +417,12 @@ class ApiController
 
     public function login(Request $request): void
     {
+        $ipBucket = 'login:' . $this->getClientIp();
+        if ($this->isRateLimited($ipBucket, 20, 300)) {
+            $this->json(['error' => 'Muitas tentativas de login. Aguarde alguns minutos e tente novamente.'], 429);
+            return;
+        }
+
         $body = $this->jsonBody();
         $username = trim((string) ($body['user'] ?? ''));
         $password = (string) ($body['password'] ?? '');
@@ -174,10 +434,13 @@ class ApiController
 
         $doc = MongoConnection::findOne('Users', ['user' => $username, 'active' => true]);
         if ($doc === null || !password_verify($password, (string) ($doc['hashPassword'] ?? ''))) {
+            $this->recordRateLimitFailure($ipBucket, 300);
             $this->logAudit('audit', 'WARN', 'LOGIN_FAILED', null, 'Users', null, ['username' => $username]);
             $this->json(['error' => 'Usuário ou senha inválidos.'], 401);
             return;
         }
+
+        $this->clearRateLimit($ipBucket);
 
         $sessionUser = [
             'id' => (string) $doc['_id'],
@@ -279,6 +542,10 @@ class ApiController
      */
     public function catalog(Request $request): void
     {
+        if ($this->requireTerminalScope('totem') === null) {
+            return;
+        }
+
         $categoryId = trim((string) $request->getParam('categoryId', ''));
         $categoriesKey = 'catalog:categories:active';
         $flavorsKey = 'catalog:flavors:active';
@@ -370,6 +637,10 @@ class ApiController
      */
     public function search(Request $request): void
     {
+        if ($this->requireTerminalScope('totem', true) === null) {
+            return;
+        }
+
         $q = trim((string) $request->getParam('q', ''));
         if ($q === '') {
             $this->json(['query' => '', 'total' => 0, 'items' => []]);
@@ -419,6 +690,10 @@ class ApiController
      */
     public function createOrder(Request $request): void
     {
+        if ($this->requireTerminalScope('totem') === null) {
+            return;
+        }
+
         $body = $this->jsonBody();
         $rawItems = $body['items'] ?? [];
         $method = trim((string) ($body['paymentMethod'] ?? ''));
@@ -1010,6 +1285,10 @@ class ApiController
 
     public function kds(Request $request): void
     {
+        if ($this->requireTerminalScope('kds') === null) {
+            return;
+        }
+
         $settings = MongoConnection::findOne('SystemSettings');
         $preparing = MongoConnection::find(
             'Orders',
@@ -1039,6 +1318,10 @@ class ApiController
 
     public function kdsMarkReady(Request $request): void
     {
+        if ($this->requireTerminalScope('kds') === null) {
+            return;
+        }
+
         $id = (string) $request->getParam('id', '');
         if (preg_match('/^[a-f0-9]{24}$/i', $id) !== 1) {
             $this->json(['error' => 'ID de pedido inválido'], 400);
@@ -1071,6 +1354,10 @@ class ApiController
 
     public function kdsReopen(Request $request): void
     {
+        if ($this->requireTerminalScope('kds') === null) {
+            return;
+        }
+
         $id = (string) $request->getParam('id', '');
         if (preg_match('/^[a-f0-9]{24}$/i', $id) !== 1) {
             $this->json(['error' => 'ID de pedido inválido'], 400);
@@ -1104,6 +1391,10 @@ class ApiController
 
     public function panel(Request $request): void
     {
+        if ($this->requireTerminalScope('painel_senhas') === null) {
+            return;
+        }
+
         $settings = MongoConnection::findOne('SystemSettings');
         $preparing = MongoConnection::find(
             'Orders',
@@ -2834,6 +3125,11 @@ class ApiController
             $settings['paymentGateway']['encryptedCredentials'] = '********';
         }
         $agents = MongoConnection::find('PrintAgents', [], ['projection' => ['apiKeyHash' => 0]]);
+        $terminals = MongoConnection::find(
+            'Terminals',
+            [],
+            ['sort' => ['active' => -1, 'scope' => 1, 'name' => 1], 'projection' => ['apiKeyHash' => 0]]
+        );
         $logs = MongoConnection::find('AuditAndIntegrationLogs', [], ['sort' => ['createdAt' => -1], 'limit' => 15]);
 
         $this->json([
@@ -2846,6 +3142,7 @@ class ApiController
             'collections' => $collectionsCount,
             'settings' => $settings,
             'printAgents' => $agents,
+            'terminals' => $terminals,
             'recentLogs' => $logs,
         ]);
     }
@@ -3528,5 +3825,393 @@ class ApiController
             'queuesReceived' => count($queues),
             'serverTime' => date(DATE_ATOM),
         ]);
+    }
+
+    // ==================== TERMINAIS — ATIVAÇÃO E PAREAMENTO (RF33, RF41, RNF04, RN09) ====================
+
+    public function terminalStatus(Request $request): void
+    {
+        $scope = $this->normalizeTerminalScope((string) $request->getParam('scope', ''));
+        if (!in_array($scope, $this->validTerminalScopes(), true)) {
+            $this->json(['error' => 'Escopo de terminal inválido.'], 400);
+            return;
+        }
+
+        $terminal = $this->requireTerminalScope($scope);
+        if ($terminal === null) {
+            return;
+        }
+
+        $this->json([
+            'authorized' => true,
+            'terminal' => [
+                'id' => (string) $terminal['_id'],
+                'name' => (string) ($terminal['name'] ?? ''),
+                'scope' => $scope,
+            ],
+        ]);
+    }
+
+    /**
+     * RF41: Ativa/pareia este dispositivo via chave gerada pelo root OU via autenticação única do root no aparelho.
+     */
+    public function terminalActivate(Request $request): void
+    {
+        $ipBucket = 'terminal_activate:' . $this->getClientIp();
+        if ($this->isRateLimited($ipBucket, 15, 300)) {
+            $this->json(['error' => 'Muitas tentativas inválidas de ativação. Aguarde alguns minutos.'], 429);
+            return;
+        }
+
+        $body = $this->jsonBody();
+        $scope = $this->normalizeTerminalScope((string) ($body['scope'] ?? ''));
+        if (!in_array($scope, $this->validTerminalScopes(), true)) {
+            $this->json(['error' => 'Escopo de terminal inválido. Informe totem, painel_senhas ou kds.'], 422);
+            return;
+        }
+
+        $apiKey = trim((string) ($body['apiKey'] ?? ''));
+        $rootUser = trim((string) ($body['rootUser'] ?? ''));
+        $rootPassword = (string) ($body['rootPassword'] ?? '');
+
+        // Modo 1: Ativação por chave gerada pelo Root
+        if ($apiKey !== '') {
+            $terminal = MongoConnection::findOne('Terminals', [
+                'apiKeyHash' => hash('sha256', $apiKey),
+                'active' => true,
+            ]);
+
+            if ($terminal === null) {
+                $this->recordRateLimitFailure($ipBucket, 300);
+                $this->logAudit('audit', 'WARN', 'TERMINAL_ACTIVATION_FAILED', null, 'Terminals', null, [
+                    'scope' => $scope,
+                    'reason' => 'invalid_or_revoked_key',
+                ]);
+                $this->json(['error' => 'Chave de terminal inválida, rotacionada ou revogada.'], 401);
+                return;
+            }
+
+            $terminalScope = $this->normalizeTerminalScope((string) ($terminal['scope'] ?? $terminal['type'] ?? ''));
+            if ($terminalScope !== $scope) {
+                $this->recordRateLimitFailure($ipBucket, 300);
+                $this->json([
+                    'error' => 'Esta chave pertence ao escopo "' . $this->terminalScopeLabel($terminalScope) . '" e não pode ativar "' . $this->terminalScopeLabel($scope) . '".',
+                ], 403);
+                return;
+            }
+
+            $allowedIp = trim((string) ($terminal['allowedIp'] ?? ''));
+            if ($allowedIp !== '' && !$this->isIpAllowed($this->getClientIp(), $allowedIp)) {
+                $this->logAudit('audit', 'WARN', 'TERMINAL_ACTIVATION_IP_DENIED', null, 'Terminals', (string) $terminal['_id'], [
+                    'scope' => $scope,
+                    'clientIp' => $this->getClientIp(),
+                ]);
+                $this->json(['error' => 'Este dispositivo não está em um IP/rede autorizado para esta chave.'], 403);
+                return;
+            }
+
+            MongoConnection::updateOne(
+                'Terminals',
+                ['_id' => new ObjectId((string) $terminal['_id'])],
+                ['$set' => ['lastSeenAt' => new UTCDateTime(), 'updatedAt' => new UTCDateTime()]]
+            );
+
+            $this->clearRateLimit($ipBucket);
+            $this->setTerminalCookie($scope, $apiKey);
+            $this->logAudit('audit', 'INFO', 'TERMINAL_ACTIVATED', null, 'Terminals', (string) $terminal['_id'], [
+                'name' => (string) ($terminal['name'] ?? ''),
+                'scope' => $scope,
+            ]);
+
+            $this->json([
+                'ok' => true,
+                'terminal' => [
+                    'id' => (string) $terminal['_id'],
+                    'name' => (string) ($terminal['name'] ?? ''),
+                    'scope' => $scope,
+                ],
+            ]);
+            return;
+        }
+
+        // Modo 2: Pareamento único via autenticação direta do usuário Root no dispositivo
+        if ($rootUser !== '' && $rootPassword !== '') {
+            $doc = MongoConnection::findOne('Users', ['user' => $rootUser, 'role' => 'root', 'active' => true]);
+            if ($doc === null || !password_verify($rootPassword, (string) ($doc['hashPassword'] ?? ''))) {
+                $this->recordRateLimitFailure($ipBucket, 300);
+                $this->logAudit('audit', 'WARN', 'TERMINAL_ROOT_PAIRING_FAILED', null, 'Terminals', null, [
+                    'scope' => $scope,
+                    'username' => $rootUser,
+                ]);
+                $this->json(['error' => 'Credenciais de conta Root inválidas.'], 401);
+                return;
+            }
+
+            $terminalName = trim((string) ($body['terminalName'] ?? ''));
+            if ($terminalName === '') {
+                $terminalName = $this->terminalScopeLabel($scope) . ' (' . date('d/m H:i') . ')';
+            }
+
+            $plainKey = $this->generateTerminalKey($scope);
+            $termId = new ObjectId();
+            $now = new UTCDateTime();
+
+            MongoConnection::insertMany('Terminals', [[
+                '_id' => $termId,
+                'name' => $terminalName,
+                'scope' => $scope,
+                'apiKeyHash' => hash('sha256', $plainKey),
+                'allowedIp' => '',
+                'active' => true,
+                'lastSeenAt' => $now,
+                'createdAt' => $now,
+                'updatedAt' => $now,
+            ]]);
+
+            $actor = [
+                'id' => (string) $doc['_id'],
+                'name' => (string) $doc['name'],
+                'user' => (string) $doc['user'],
+                'role' => 'root',
+            ];
+
+            $this->clearRateLimit($ipBucket);
+            $this->setTerminalCookie($scope, $plainKey);
+            $this->logAudit('audit', 'INFO', 'TERMINAL_PAIRED_BY_ROOT', $actor, 'Terminals', (string) $termId, [
+                'name' => $terminalName,
+                'scope' => $scope,
+            ]);
+
+            $this->json([
+                'ok' => true,
+                'terminal' => [
+                    'id' => (string) $termId,
+                    'name' => $terminalName,
+                    'scope' => $scope,
+                ],
+            ], 201);
+            return;
+        }
+
+        $this->json(['error' => 'Informe a chave do terminal ou autentique com a conta Root para ativar este dispositivo.'], 422);
+    }
+
+    public function terminalDeactivate(Request $request): void
+    {
+        $body = $this->jsonBody();
+        $scope = $this->normalizeTerminalScope((string) ($body['scope'] ?? ''));
+        if ($scope !== '' && in_array($scope, $this->validTerminalScopes(), true)) {
+            $this->clearTerminalCookie($scope);
+        } else {
+            foreach ($this->validTerminalScopes() as $s) {
+                $this->clearTerminalCookie($s);
+            }
+        }
+        $this->json(['ok' => true]);
+    }
+
+    // ==================== ROOT — GESTÃO DE TERMINAIS (RF33 / RNF04 / RN09) ====================
+
+    public function rootTerminals(Request $request): void
+    {
+        if ($this->requireRoles(['root']) === null) {
+            return;
+        }
+
+        $terminals = MongoConnection::find(
+            'Terminals',
+            [],
+            ['sort' => ['active' => -1, 'scope' => 1, 'name' => 1], 'projection' => ['apiKeyHash' => 0]]
+        );
+        $this->json(['terminals' => $terminals]);
+    }
+
+    public function rootCreateTerminal(Request $request): void
+    {
+        $actor = $this->requireRoles(['root']);
+        if ($actor === null) {
+            return;
+        }
+
+        $body = $this->jsonBody();
+        $name = trim((string) ($body['name'] ?? ''));
+        $scope = $this->normalizeTerminalScope((string) ($body['scope'] ?? ''));
+        $allowedIp = trim((string) ($body['allowedIp'] ?? ''));
+        $active = array_key_exists('active', $body) ? (bool) $body['active'] : true;
+
+        if ($name === '') {
+            $this->json(['error' => 'Informe um nome descritivo para o terminal.'], 422);
+            return;
+        }
+        if (!in_array($scope, $this->validTerminalScopes(), true)) {
+            $this->json(['error' => 'Escopo inválido. Escolha totem, painel_senhas ou kds.'], 422);
+            return;
+        }
+
+        $plainKey = $this->generateTerminalKey($scope);
+        $termId = new ObjectId();
+        $now = new UTCDateTime();
+
+        MongoConnection::insertMany('Terminals', [[
+            '_id' => $termId,
+            'name' => $name,
+            'scope' => $scope,
+            'apiKeyHash' => hash('sha256', $plainKey),
+            'allowedIp' => $allowedIp,
+            'active' => $active,
+            'lastSeenAt' => null,
+            'createdAt' => $now,
+            'updatedAt' => $now,
+        ]]);
+
+        $this->logAudit('audit', 'INFO', 'TERMINAL_CREATED', $actor, 'Terminals', (string) $termId, [
+            'name' => $name,
+            'scope' => $scope,
+            'hasIpRestriction' => $allowedIp !== '',
+        ]);
+
+        $created = MongoConnection::findOne('Terminals', ['_id' => $termId], ['projection' => ['apiKeyHash' => 0]]);
+        $this->json([
+            'ok' => true,
+            'terminal' => $created,
+            'apiKey' => $plainKey,
+        ], 201);
+    }
+
+    public function rootUpdateTerminal(Request $request): void
+    {
+        $actor = $this->requireRoles(['root']);
+        if ($actor === null) {
+            return;
+        }
+
+        $id = (string) $request->getParam('id', '');
+        if (preg_match('/^[a-f0-9]{24}$/i', $id) !== 1) {
+            $this->json(['error' => 'ID de terminal inválido.'], 400);
+            return;
+        }
+
+        $oid = new ObjectId($id);
+        $existing = MongoConnection::findOne('Terminals', ['_id' => $oid]);
+        if ($existing === null) {
+            $this->json(['error' => 'Terminal não encontrado.'], 404);
+            return;
+        }
+
+        $body = $this->jsonBody();
+        $name = trim((string) ($body['name'] ?? ($existing['name'] ?? '')));
+        $scope = $this->normalizeTerminalScope((string) ($body['scope'] ?? ($existing['scope'] ?? ($existing['type'] ?? ''))));
+        $allowedIp = array_key_exists('allowedIp', $body)
+            ? trim((string) $body['allowedIp'])
+            : (string) ($existing['allowedIp'] ?? '');
+        $active = array_key_exists('active', $body) ? (bool) $body['active'] : (bool) ($existing['active'] ?? true);
+
+        if ($name === '' || !in_array($scope, $this->validTerminalScopes(), true)) {
+            $this->json(['error' => 'Informe um nome e um escopo válido (totem, painel_senhas ou kds).'], 422);
+            return;
+        }
+
+        MongoConnection::updateOne(
+            'Terminals',
+            ['_id' => $oid],
+            [
+                '$set' => [
+                    'name' => $name,
+                    'scope' => $scope,
+                    'allowedIp' => $allowedIp,
+                    'active' => $active,
+                    'updatedAt' => new UTCDateTime(),
+                ],
+            ]
+        );
+
+        $action = $active ? 'TERMINAL_UPDATED' : 'TERMINAL_REVOKED';
+        $this->logAudit('audit', 'INFO', $action, $actor, 'Terminals', $id, [
+            'name' => $name,
+            'scope' => $scope,
+            'active' => $active,
+            'hasIpRestriction' => $allowedIp !== '',
+        ]);
+
+        $updated = MongoConnection::findOne('Terminals', ['_id' => $oid], ['projection' => ['apiKeyHash' => 0]]);
+        $this->json(['ok' => true, 'terminal' => $updated]);
+    }
+
+    public function rootRotateTerminalKey(Request $request): void
+    {
+        $actor = $this->requireRoles(['root']);
+        if ($actor === null) {
+            return;
+        }
+
+        $id = (string) $request->getParam('id', '');
+        if (preg_match('/^[a-f0-9]{24}$/i', $id) !== 1) {
+            $this->json(['error' => 'ID de terminal inválido.'], 400);
+            return;
+        }
+
+        $oid = new ObjectId($id);
+        $existing = MongoConnection::findOne('Terminals', ['_id' => $oid]);
+        if ($existing === null) {
+            $this->json(['error' => 'Terminal não encontrado.'], 404);
+            return;
+        }
+
+        $scope = $this->normalizeTerminalScope((string) ($existing['scope'] ?? ($existing['type'] ?? 'totem')));
+        $plainKey = $this->generateTerminalKey($scope);
+
+        MongoConnection::updateOne(
+            'Terminals',
+            ['_id' => $oid],
+            [
+                '$set' => [
+                    'apiKeyHash' => hash('sha256', $plainKey),
+                    'active' => true,
+                    'updatedAt' => new UTCDateTime(),
+                ],
+            ]
+        );
+
+        $this->logAudit('audit', 'INFO', 'TERMINAL_KEY_ROTATED', $actor, 'Terminals', $id, [
+            'name' => (string) ($existing['name'] ?? ''),
+            'scope' => $scope,
+        ]);
+
+        $this->json([
+            'ok' => true,
+            'terminalId' => $id,
+            'name' => (string) ($existing['name'] ?? ''),
+            'scope' => $scope,
+            'apiKey' => $plainKey,
+        ]);
+    }
+
+    public function rootDeleteTerminal(Request $request): void
+    {
+        $actor = $this->requireRoles(['root']);
+        if ($actor === null) {
+            return;
+        }
+
+        $id = (string) $request->getParam('id', '');
+        if (preg_match('/^[a-f0-9]{24}$/i', $id) !== 1) {
+            $this->json(['error' => 'ID de terminal inválido.'], 400);
+            return;
+        }
+
+        $oid = new ObjectId($id);
+        $existing = MongoConnection::findOne('Terminals', ['_id' => $oid]);
+        if ($existing === null) {
+            $this->json(['error' => 'Terminal não encontrado.'], 404);
+            return;
+        }
+
+        MongoConnection::deleteOne('Terminals', ['_id' => $oid]);
+        $this->logAudit('audit', 'INFO', 'TERMINAL_DELETED', $actor, 'Terminals', $id, [
+            'name' => (string) ($existing['name'] ?? ''),
+            'scope' => (string) ($existing['scope'] ?? ''),
+        ]);
+
+        $this->json(['ok' => true, 'deletedId' => $id]);
     }
 }

@@ -91,6 +91,32 @@ Para publicar o MGZ na VPS com HTTPS automático sem abrir portas no firewall, o
 
 > No modo produção (`docker-compose.prod.yml`), a porta `8000` do Nginx fica vinculada apenas a `127.0.0.1` (`127.0.0.1:8000:80`), impedindo acesso direto pelo IP público da VPS e garantindo que o tráfego externo passe pela Cloudflare.
 
+### 6. Ambiente de Homologação (`develop`) em paralelo na mesma VPS
+
+Para testar a branch `develop` na mesma VPS sem conflitar portas, containeres, redes ou volumes com a `main`, utilize `COMPOSE_PROJECT_NAME` e portas de host distintas (template pronto em `.env.homolog.example`):
+
+| Serviço | Produção (`main` / `mgz`) | Homologação (`develop` / `mgz_homolog`) |
+| --- | --- | --- |
+| Nginx (`NGINX_PORT`) | `127.0.0.1:8000` | `127.0.0.1:8001` |
+| Frontend dev (`FRONTEND_PORT`) | `127.0.0.1:5173` | `127.0.0.1:5174` |
+| MongoDB (`MONGO_HOST_PORT`) | `127.0.0.1:27017` | `127.0.0.1:27018` |
+| Redis (`REDIS_HOST_PORT`) | `127.0.0.1:6379` | `127.0.0.1:6380` |
+| Elasticsearch (`ELASTICSEARCH_HOST_PORT`) | `127.0.0.1:9200` | `127.0.0.1:9201` |
+
+Passo a passo na VPS:
+```bash
+git clone -b develop https://github.com/marcosolenka/MGZ.git /opt/MGZ-homolog
+cd /opt/MGZ-homolog
+cp .env.homolog.example .env
+# Edite .env (senhas fortes + CLOUDFLARE_TUNNEL_TOKEN do túnel de homologação)
+mkdir -p public/assets/uploads/{branding,categories,products}
+sudo chown -R 82:82 public/assets/uploads
+chmod +x run
+./run up:tunnel
+./run db:populate
+```
+No painel da Cloudflare Zero Trust, crie um túnel (ou hostname) exclusivo para homologação apontando para **`HTTP` → `web:80`** (dentro da rede isolada `mgz_homolog_mgz-network`, `web:80` resolve automaticamente para o `mgz_homolog_nginx`).
+
 ---
 
 ## Acessando a Aplicação

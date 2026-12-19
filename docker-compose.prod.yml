@@ -38,7 +38,7 @@ services:
 
   cloudflared:
     image: cloudflare/cloudflared:latest
-    container_name: mgz_cloudflared
+    container_name: ${COMPOSE_PROJECT_NAME:-mgz}_cloudflared
     profiles:
       - tunnel
     command: tunnel --no-autoupdate run
