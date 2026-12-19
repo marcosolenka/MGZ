@@ -26,8 +26,12 @@ function up:prod {
     docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build "${@}"
 }
 
+function up:tunnel {
+    docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile tunnel up -d --build "${@}"
+}
+
 function down {
-    docker compose down "${@}"
+    docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile tunnel down "${@}"
 }
 
 function logs {

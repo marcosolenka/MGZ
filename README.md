@@ -72,6 +72,25 @@ Esse comando executa `database/Populate/populate.php` em modo limpo e:
 * Limpa o cache do catálogo no **Redis** (`catalog:*`);
 * Recria o índice vazio no **Elasticsearch** (`mgz_catalog_items` com suporte a acentuação e *fuzzy search*).
 
+### 5. Publicação na VPS com Cloudflare Tunnel (opcional)
+
+Para publicar o MGZ na VPS com HTTPS automático sem abrir portas no firewall, o serviço `cloudflared` está configurado com o **profile `tunnel`** em `docker-compose.prod.yml` (assim, ele **não** sobe nos testes locais com `./run up -d` ou `./run up:prod` e não exige token no seu PC):
+
+1. No painel **Cloudflare Zero Trust → Networks → Tunnels**, crie um túnel e copie o **Token**.
+2. Em **Public Hostname**, aponte seu domínio para:
+   * **Type:** `HTTP`
+   * **URL:** `web:80`
+3. No `.env` da VPS, preencha:
+   ```env
+   CLOUDFLARE_TUNNEL_TOKEN=SEU_TOKEN_AQUI
+   ```
+4. Suba o stack de produção com o túnel:
+   ```bash
+   ./run up:tunnel
+   ```
+
+> No modo produção (`docker-compose.prod.yml`), a porta `8000` do Nginx fica vinculada apenas a `127.0.0.1` (`127.0.0.1:8000:80`), impedindo acesso direto pelo IP público da VPS e garantindo que o tráfego externo passe pela Cloudflare.
+
 ---
 
 ## Acessando a Aplicação
@@ -102,9 +121,10 @@ Criado automaticamente pelo script `./run db:populate` (altere a senha após o p
 
 | Comando | Descrição |
 | --- | --- |
-| `./run up -d` | Sobe todos os containeres em modo desenvolvimento |
-| `./run up:prod` | Sobe o sistema otimizado para VPS/produção (frontend estático via Nginx, OPcache sem revalidação e limites enxutos de RAM) |
-| `./run down` | Para e remove os containeres (mantém os volumes de dados) |
+| `./run up -d` | Sobe todos os containeres em modo desenvolvimento (sem `cloudflared`) |
+| `./run up:prod` | Sobe o sistema otimizado para VPS/produção (frontend estático via Nginx, OPcache sem revalidação, sem `cloudflared`) |
+| `./run up:tunnel` | Sobe o modo produção junto com o container `cloudflared` (Cloudflare Tunnel via `--profile tunnel`) |
+| `./run down` | Para e remove os containeres (incluindo `cloudflared`, mantendo os volumes de dados) |
 | `docker compose down -v` | Para os containeres e apaga todos os volumes de dados |
 | `./run ps` | Lista o status dos containeres |
 | `./run logs [serviço]` | Acompanha os logs (ex.: `./run logs php`, `./run logs web`) |

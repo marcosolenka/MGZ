@@ -1,12 +1,14 @@
 # Override otimizado para VPS / produção:
-# Uso: docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
-# ou:  ./run up:prod
+# Uso (sem túnel): ./run up:prod
+# Uso (com Cloudflare Tunnel): ./run up:tunnel
 
 services:
   web:
     volumes: !override
       - ./public:/var/www/public:ro
       - ./server/nginx.prod.conf:/etc/nginx/conf.d/default.conf:ro
+    ports: !override
+      - "127.0.0.1:${NGINX_PORT:-8000}:80"
     mem_limit: 64m
 
   frontend:
@@ -33,3 +35,23 @@ services:
 
   elasticsearch:
     mem_limit: 512m
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: mgz_cloudflared
+    profiles:
+      - tunnel
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: "${CLOUDFLARE_TUNNEL_TOKEN:-}"
+    networks:
+      - mgz-network
+    depends_on:
+      - web
+    mem_limit: 64m
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    restart: unless-stopped
